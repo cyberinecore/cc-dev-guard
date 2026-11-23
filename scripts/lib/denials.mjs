@@ -92,11 +92,12 @@ export function denialsReport(env, { days = LOG_RETENTION_DAYS, now = Date.now()
   const path = logPath(env);
   const head = [];
   if (level === "off") head.push("Logging is off (log_level off, or the earlier log_decisions switch set to false), so nothing new is recorded. Set log_level in /config to stops (the default) or all.");
-  else if (level === "stops") head.push("Logging: stops (default). Writes into another repository are recorded only with log_level all.");
+  else if (level === "stops") head.push("Logging: stops (default). A denied write into another repository is recorded without its paths; passed writes and paths are recorded only with log_level all.");
   if (!path) return [...head, "No plugin data directory is set, so there is no log to read."].join("\n");
   const cutoff = now - days * 86400000;
   const groups = new Map();
   let total = 0;
+  const once = { named: 0, notNamed: 0, unknown: 0 };
   for (const l of readLines(path)) {
     let e;
     try {
@@ -108,6 +109,7 @@ export function denialsReport(env, { days = LOG_RETENTION_DAYS, now = Date.now()
     if (!Number.isFinite(t) || t < cutoff || e.verdict === "passed") continue;
     total++;
     const guard = e.guard || "scope";
+    if (guard === "scope" && e.once === true && (e.why === "cross-repo" || e.why === "other-worktree")) once[e.promptNamed === true ? "named" : e.promptNamed === false ? "notNamed" : "unknown"]++;
     const kind = kindOf(guard, String(e.reason || ""));
     const repo = e.repo || "(unknown repository)";
     const k = `${repo}\u0000${kind.key}`;
@@ -125,7 +127,10 @@ export function denialsReport(env, { days = LOG_RETENTION_DAYS, now = Date.now()
     byRepo.get(g.repo).push(g);
   }
   const repos = [...byRepo.entries()].sort((a, b) => b[1].reduce((n, g) => n + g.count, 0) - a[1].reduce((n, g) => n + g.count, 0));
-  const out = [...head, `${total} stop${total === 1 ? "" : "s"} in the last ${days} days, in ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}.`, ""];
+  const out = [...head, `${total} stop${total === 1 ? "" : "s"} in the last ${days} days, in ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}.`];
+  const onceTotal = once.named + once.notNamed + once.unknown;
+  if (onceTotal) out.push(`Deny-once on a write outside the session's repository: ${onceTotal}. The user's own prompt of that turn named the target in ${once.named}, did not in ${once.notNamed}, not recorded in ${once.unknown}.`);
+  out.push("");
   for (const [repo, gs] of repos) {
     out.push(`${repo}`);
     for (const g of gs.sort((a, b) => b.count - a.count)) {

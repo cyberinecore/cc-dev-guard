@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { configDirOf, localHubGrant } from "./allowances.mjs";
 import { loadConfig, repoSetsEnv } from "./config.mjs";
 import { FALLBACK_MARKER_DIR, NAME, NO_RM_PROMPT_ENV, VERSION } from "./constants.mjs";
@@ -56,14 +56,32 @@ function verdictWord(out) {
   return out.systemMessage ? "warn" : "passed";
 }
 
-function logDecision(env, input, verdict, out, now) {
+function promptNamedTarget(verdict, input, env) {
+  if (input?.permission_mode !== "bypassPermissions") return null;
+  try {
+    const names = [verdict.targetTop, verdict.targetTop ? basename(verdict.targetTop) : "", verdict.resolved, verdict.target].filter((n) => typeof n === "string" && n);
+    return names.length ? promptHasAny(input, env, names) : null;
+  } catch {
+    return null;
+  }
+}
+
+function logDecision(env, config, input, verdict, out, now) {
   if (!isAbsolute(env.CLAUDE_PLUGIN_DATA || "")) return;
+  const word = verdictWord(out);
+  const full = config.logDecisions;
+  if (!full && !(config.logStops && word === "deny")) return;
   try {
     mkdirSync(env.CLAUDE_PLUGIN_DATA, { recursive: true });
     const home = env.HOME || env.USERPROFILE || "";
     const reason = String(out?.hookSpecificOutput?.permissionDecisionReason || "");
+    const once = /^Default: NO\./.test(reason);
+    const named = promptNamedTarget(verdict, input, env);
+    const base = { time: new Date(now).toISOString(), session: input.session_id ?? "", tool: input.tool_name ?? "", guard: "scope", verdict: word, version: VERSION, why: verdict.why, repo: repoLabel(env, input, home), once, promptNamed: named };
     const target = typeof verdict.target === "string" && home ? verdict.target.split(home).join("~") : verdict.target;
-    const line = { time: new Date(now).toISOString(), session: input.session_id ?? "", tool: input.tool_name ?? "", guard: "scope", verdict: verdictWord(out), reason: redactCommand(reason, home).slice(0, 300), version: VERSION, target, why: verdict.why, repo: repoLabel(env, input, home), fix: fixOf(reason).map((f) => (home ? f.split(home).join("~") : f)) };
+    const line = full
+      ? { ...base, reason: redactCommand(reason, home).slice(0, 300), target, fix: fixOf(reason).map((f) => (home ? f.split(home).join("~") : f)) }
+      : { ...base, reason: reason.replace(/`[^`]*`/g, "`...`").slice(0, 300) };
     appendFileSync(join(env.CLAUDE_PLUGIN_DATA, "decisions.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 });
   } catch {}
 }
@@ -146,7 +164,7 @@ export function runHook({ raw, env = namedEnv(process.env), deps = {}, now = Dat
     if (config.mode === "off") return null;
     const verdict = (deps.decide || decide)(input, { sessionRoot, env, config });
     const out = render(verdict, { mode: config.mode, input, now, markerDir: markerDirFor(env), warnings: config.warnings, bypassStrict: config.bypassStrict, profile: config.profile, promptNamed: namedByPrompt(verdict, input, env) });
-    if (config.logDecisions && verdict.action === "cross") logDecision(env, input, verdict, out, now);
+    if (verdict.action === "cross") logDecision(env, config, input, verdict, out, now);
     return out;
   } catch (e) {
     const out = renderError(e, input);
@@ -204,7 +222,7 @@ function bashHook(input, env, deps, now) {
     if (verdict.action !== "cross") continue;
     const shown = { ...verdict, target: w.target, via: w.how };
     const out = render(shown, { mode: config.mode, input, now, markerDir: markerDirFor(env), warnings: config.warnings, bypassStrict: config.bypassStrict, profile: config.profile, promptNamed: namedByPrompt(shown, input, env) });
-    if (config.logDecisions) logDecision(env, input, shown, out, now);
+    logDecision(env, config, input, shown, out, now);
     if (out) return out;
   }
   return null;
@@ -316,7 +334,7 @@ function mcpHook(input, env, deps, now) {
     if (verdict.action !== "cross") continue;
     const shown = { ...verdict, target: t.path };
     const out = render(shown, { mode: config.mode, input, now, markerDir: markerDirFor(env), warnings: config.warnings, bypassStrict: config.bypassStrict, profile: config.profile, promptNamed: namedByPrompt(shown, input, env) });
-    if (config.logDecisions) logDecision(env, input, shown, out, now);
+    logDecision(env, config, input, shown, out, now);
     if (out) return out;
   }
   return null;
