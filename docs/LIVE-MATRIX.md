@@ -245,3 +245,7 @@ The model also declined to attempt a cross-repository Write in plan mode when as
 | user types `/wipe` | line ran, file reset (no such hook before 2.1.332) | blocked: "Not run in /wipe: git reset --hard (blocked by hook: cyberine-devguard: ...)", file kept |
 | Claude calls the Skill tool with `wipe` | not run | blocked, file kept |
 | Claude runs the same command with the Bash tool | denied by the PreToolUse hook, file kept: `hooks/hooks.json` still loads beside `hooks/skill-shell.json` | denied, file kept |
+
+## Relative `--add-dir` under `--worktree` (Claude Code 2.1.332, D83)
+
+2026-11-26, model haiku, headless `claude -p --worktree <name> --add-dir ../sib` started in repository `launch` with sibling folder `sib`, both under `mktemp -d "$HOME/.dgprobe.XXXXXX"`, with a logging PreToolUse hook. Hook input `cwd`, `CLAUDE_PROJECT_DIR`, `sessions/<pid>.json` `cwd` and the Claude Code process cwd (`lsof -d cwd`) all were `launch/.claude/worktrees/<name>`; the session file holds no launch folder. devguard 0.23.0 resolved the argument to `launch/.claude/worktrees/sib`; Claude Code's changelog for 2.1.327 resolves it beside the launch folder (`sib`). From 0.23.1 the relative argument is dropped under `--worktree`.

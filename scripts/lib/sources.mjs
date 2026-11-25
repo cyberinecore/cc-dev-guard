@@ -94,9 +94,11 @@ export function recordDirectoryAdded(input, env = namedEnv(process.env)) {
 
 export function parseAddDirs(argv, cwd) {
   const out = [];
+  let worktree = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") break;
+    if (a === "--worktree" || a === "-w" || a.startsWith("--worktree=")) worktree = true;
     if (a.startsWith("--add-dir=")) {
       out.push(a.slice("--add-dir=".length));
       continue;
@@ -104,7 +106,7 @@ export function parseAddDirs(argv, cwd) {
     if (a !== "--add-dir") continue;
     while (i + 1 < argv.length && !argv[i + 1].startsWith("-")) out.push(argv[++i]);
   }
-  return out.filter(Boolean).map((d) => (isAbsolute(d) ? d : cwd ? resolve(cwd, d) : "")).filter(Boolean);
+  return out.filter(Boolean).map((d) => (isAbsolute(d) ? d : cwd && !worktree ? resolve(cwd, d) : "")).filter(Boolean);
 }
 
 function processArgv(pid) {
