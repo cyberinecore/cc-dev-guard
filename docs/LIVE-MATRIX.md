@@ -235,3 +235,13 @@ Fixture location matters: fixtures under `$CLAUDE_JOB_DIR/tmp` pass as Claude Co
 | plan-in-bypass-allow-flag | `--allow-dangerously-skip-permissions --permission-mode plan` | `plan` | Claude Code does not pass the hook's `ask` through: Write to `b/.claude/z.md` answered "Claude requested permissions to edit ... which is a sensitive file", Write to `b/plain3.txt` answered "probe ask"; neither file was written |
 
 The model also declined to attempt a cross-repository Write in plan mode when asked normally ("plan mode blocks every edit"), and its Write to the plan file under `~/.claude/plans/` was refused because the path is a symlink outside the working directories. Plan mode therefore does not behave like bypass for an `ask`: the safety-check paths that pass through under bypass are held in plan mode, so no `output.mjs` change is needed (devguard keeps answering `ask` there). Limits: the interactive switch (Shift+Tab from a `--dangerously-skip-permissions` session) cannot be driven headlessly; the `--allow-dangerously-skip-permissions` run is the closest reachable state, and the hook input there reports `plan`.
+
+## Skill shell lines (Claude Code 2.1.331 and 2.1.332, D82)
+
+2026-11-25, model haiku, headless `claude -p`, `--permission-mode bypassPermissions`, `--setting-sources project`, `--plugin-dir` on the working tree (0.23.0). A throwaway git repository under `mktemp -d "$HOME/.dgprobe.XXXXXX"` with one committed file left dirty, and a project skill `wipe` whose text holds the inline line `git reset --hard`. The check is whether the dirty file survives.
+
+| row | 2.1.331 | 2.1.332 |
+|---|---|---|
+| user types `/wipe` | line ran, file reset (no such hook before 2.1.332) | blocked: "Not run in /wipe: git reset --hard (blocked by hook: cyberine-devguard: ...)", file kept |
+| Claude calls the Skill tool with `wipe` | not run | blocked, file kept |
+| Claude runs the same command with the Bash tool | denied by the PreToolUse hook, file kept: `hooks/hooks.json` still loads beside `hooks/skill-shell.json` | denied, file kept |

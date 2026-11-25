@@ -232,6 +232,8 @@ Disable any other `WorktreeCreate` hook first: Claude Code runs every `WorktreeC
 - `/cyberine-devguard:help` explains the modes and settings.
 - Outside Claude Code: `node <plugin dir>/scripts/devguard.mjs explain <path> --root <session dir>`.
 
+On Claude Code 2.1.332 and later the same proven matches, and the `live_guard` deny list, also stop the shell lines a skill or slash command runs as it loads (`` !`cmd` `` in its text), whether you typed the command or Claude called the Skill tool. Only outright denies apply there: Claude Code cannot ask on that path, so uncertain matches and writes to another repository pass. Older Claude Code versions skip this hook and run those lines unchecked.
+
 ## Limits
 
 - Guarded: the file tools, obvious Bash writes and `git worktree add` (best effort, see [Bash and MCP writes](#bash-and-mcp-writes) and [Worktrees](#worktrees)), and the reference filesystem MCP server. Not seen: writes hidden inside scripts or `sh -c`, files written by a process that Bash starts, other MCP servers, commands you type with `!`, and writes by another plugin's hooks module (Claude Mods), which runs before Cyberine DevGuard and can overrule it.

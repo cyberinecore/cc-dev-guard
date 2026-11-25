@@ -175,6 +175,36 @@ export function runHook({ raw, env = namedEnv(process.env), deps = {}, now = Dat
   }
 }
 
+export function runSkillShellHook({ raw, env = namedEnv(process.env), deps = {}, now = Date.now() }) {
+  let input;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!input || typeof input !== "object" || input.tool_name !== "Bash") return null;
+  const command = input.tool_input?.command;
+  if (typeof command !== "string" || command === "") return null;
+  try {
+    const judged = { ...input, permission_mode: "default" };
+    const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
+    const cwd = typeof input.cwd === "string" && isAbsolute(input.cwd) ? input.cwd : sessionRoot;
+    const home = env.HOME || env.USERPROFILE || "";
+    const config = loadConfig({ env, sessionRoot });
+    if (commandAllowed(command, config.allowCommands)) return null;
+    const git = deps.git || makeGit();
+    const danger = dangerCheck(command, judged, { env, config, sessionRoot, home, cwd, now, git });
+    const live = danger ? null : liveCommandCheck(command, judged, { env, config, sessionRoot, now, tmuxSessionExists: deps.tmuxSessionExists || tmuxSessionExists });
+    const out = [danger, live].find((o) => o?.hookSpecificOutput?.permissionDecision === "deny");
+    if (!out) return null;
+    const skillOut = { ...out, hookSpecificOutput: { ...out.hookSpecificOutput, hookEventName: "PreSkillShellCommand" } };
+    logGuard(env, config, { ...input, tool_name: `skill:${input.command_name || ""}` }, danger ? "danger" : "live", skillOut, now);
+    return skillOut;
+  } catch {
+    return null;
+  }
+}
+
 function namedByPrompt(verdict, input, env) {
   if (verdict?.why !== "settings-file" || input?.permission_mode !== "bypassPermissions") return false;
   try {
@@ -455,6 +485,15 @@ export async function main(argv, { env = namedEnv(process.env), stdout = process
         raw = readFileSync(0, "utf8");
       } catch {}
       const out = runHook({ raw, env });
+      if (out) stdout.write(JSON.stringify(out) + "\n");
+      return 0;
+    }
+    if (cmd === "skill-shell") {
+      let raw = "";
+      try {
+        raw = readFileSync(0, "utf8");
+      } catch {}
+      const out = runSkillShellHook({ raw, env });
       if (out) stdout.write(JSON.stringify(out) + "\n");
       return 0;
     }
