@@ -2,6 +2,10 @@
 
 All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-plugin/plugin.json`; each release is tagged `cyberine-devguard--v<version>`.
 
+## [0.23.2] - 2026-11-30
+
+- Docs: the session hint and the deny reason for a recursive `rm` of a variable now say that a `|`, `||` or `&` between a `$(mktemp -d)` or literal assignment and the `rm` makes the variable unknown, and to move a piped step to its own Bash call (D84).
+
 ## [0.22.1] - 2026-11-20
 
 - Fix: a `log_decisions` value set before 0.22.0 was ignored, because Claude Code does not pass a saved boolean to an option whose type changed to text; a user who had turned logging off got the new default. `log_decisions` is a true/false switch again (`true` = everything, `false` = off), and the three levels moved to the new option `log_level` (`off`, `stops` default, `all`), which wins when both are set (D78).
