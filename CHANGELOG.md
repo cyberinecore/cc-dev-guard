@@ -2,6 +2,11 @@
 
 All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-plugin/plugin.json`; each release is tagged `cyberine-devguard--v<version>`.
 
+## [0.23.3] - 2026-12-01
+
+- Security: danger_guard judges the text of a command substitution (`$(...)`, backticks, `<(...)`) as a command, expands a variable used as the command name from a literal assignment in the same command, fills `printf` arguments into text piped into a shell, matches `rm` right after a quote or `(`, treats Python `shutil.rmtree` like `rm -rf`, and treats `find -exec sh -c 'rm ...'` like `find -delete`; live_guard reads text piped into a shell and command substitutions. Each of these let a delete or a process kill through before (D85).
+- Security: a `cd` earlier in the command now moves where a relative recursive `rm` or `find .` target points on the deny path too (`cd ~ && rm -rf Documents` was passed); `os.posix_spawn` is no longer on the python heredoc allow list; zsh `${=VAR}` expansions, `print`, backslash-escaped `;` and line continuations, a heredoc group piped into a shell on its closing line, `awk` with `system()`, `find -exec "rm"` or `command rm`, and BSD `find -x`/`-s`/`-E`/`--` roots no longer get past danger_guard. Found by an independent review of D73 (D85).
+
 ## [0.23.2] - 2026-11-30
 
 - Docs: the session hint and the deny reason for a recursive `rm` of a variable now say that a `|`, `||` or `&` between a `$(mktemp -d)` or literal assignment and the `rm` makes the variable unknown, and to move a piped step to its own Bash call (D84).

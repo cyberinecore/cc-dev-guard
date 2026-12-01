@@ -1,4 +1,4 @@
-import { isTextOnly, splitSubcommands, stripCommentLines, stripTextHeredocs } from "./dangerguard.mjs";
+import { commandSubstitutions, feederRunsText, feederTexts, isTextOnly, splitSegments, stripCommentLines, stripTextHeredocs } from "./dangerguard.mjs";
 
 const lower = (s) => s.toLowerCase();
 
@@ -186,7 +186,10 @@ function scan(cmd, ctx, depth) {
   if (depth > 3) return;
   const vars = new Map();
   const text = stripCommentLines(stripTextHeredocs(cmd)).replace(/\\;/g, ";");
-  for (const sub of splitSubcommands(text)) {
+  const segments = splitSegments(text);
+  for (let k = 0; k < segments.length; k++) {
+    const sub = segments[k].text;
+    for (const body of commandSubstitutions(sub)) scan(body, ctx, depth + 1);
     const tokens = shellWords(sub);
     const c = commandOf(tokens, vars);
     if (!c) continue;
@@ -194,7 +197,10 @@ function scan(cmd, ctx, depth) {
       appleScript(sub, ctx);
       continue;
     }
-    if (isTextOnly(sub) && !reHostsPath.test(sub) && !reLaunchdPath.test(sub)) continue;
+    if (isTextOnly(sub) && !reHostsPath.test(sub) && !reLaunchdPath.test(sub)) {
+      if (feederRunsText(segments, k)) for (const t of feederTexts(sub)) scan(t, ctx, depth + 1);
+      continue;
+    }
     judge(c, sub, vars, ctx, depth);
   }
 }

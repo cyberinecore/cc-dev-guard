@@ -56,7 +56,7 @@ const reGitClean = /\bgit\s+(?:-C\s+\S+\s+)?clean\s+(?:[-\w]+\s+)*?-[a-zA-Z]*f/;
 const reGitPush = /\bgit\s+(?:-C\s+\S+\s+)?push\b([^\n;&|]*)/g;
 const reForceFlag = /(^|\s)(--force|-f|-[a-eg-zA-Z]*f[a-zA-Z]*)(\s|$)/;
 const reMacTmpDir = /^(\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/[^/]/;
-const reRm = /(^|\s|;|&&|\|\|)\s*(sudo\s+)?(?:\\|[^\s;&|]*\/)?rm\s+([^\n;&|]*)/g;
+const reRm = /(^|\s|;|&&|\|\||['"`(])\s*(sudo\s+)?(?:\\|[^\s;&|'"`(]*\/)?rm\s+([^\n;&|]*)/g;
 const reFind = /(^|\s|;|&&|\|\|)\s*(?:sudo\s+)?(?:[^\s;&|]*\/)?find\s+([^\n;&|]*)/g;
 const reRmBin = /^(?:\\|[^\s;&|]*\/)?rm$/;
 const reDropdb = /(^|\s|\/)dropdb(?:\s|$)/;
@@ -90,7 +90,7 @@ const reGitStashClear = /\bgit\s+(?:-C\s+\S+\s+)?stash\s+clear\b/;
 const reTagMention = /cachedir\.tag/i;
 const TAG_WRITE_BINS = new Set(["cp", "mv", "ln", "install", "rsync", "ditto", "tar", "unzip", "dd", "tee", "touch", "curl", "wget", "scp"]);
 const REGENERABLE_DIRS =new Set(["node_modules", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".cache", "coverage", "target", ".build", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "venv", ".parcel-cache", ".vite", ".svelte-kit", "tmp", ".tmp", "temp", ".DS_Store"]);
-const TEXT_TOOLS = new Set(["echo", "printf", "grep", "rg", "egrep", "fgrep", "ugrep", "sed", "awk", "cat", "head", "tail", "less", "more", "wc", "sort", "uniq", "cut", "tr", "diff", "comm", "tee", "jq", "yq", "column", "fold", "nl", "od", "xxd"]);
+const TEXT_TOOLS = new Set(["echo", "print", "printf", "grep", "rg", "egrep", "fgrep", "ugrep", "sed", "awk", "cat", "head", "tail", "less", "more", "wc", "sort", "uniq", "cut", "tr", "diff", "comm", "tee", "jq", "yq", "column", "fold", "nl", "od", "xxd"]);
 const TEXT_PREFIX_BINS = new Set(["sudo", "env", "time", "command", "builtin"]);
 const GIT_TEXT_SUBCOMMANDS =new Set(["log", "grep", "show", "diff", "blame"]);
 const WRAPPER_BINS = new Set(["ssh", "bash", "sh", "zsh", "eval", "xargs", "sudo", "nohup", "timeout", "gtimeout", "caffeinate", "env", "script"]);
@@ -100,7 +100,7 @@ const DATA_READER_BINS = new Set(["cat", "head", "tail", "wc", "sort", "uniq", "
 const GIT_STDIN_SUBCOMMANDS = new Set(["commit", "tag", "notes", "hash-object", "apply", "am", "stripspace", "interpret-trailers", "fast-import", "mktag", "mktree"]);
 const PY_SAFE_MODULES = new Set(["pathlib", "textwrap", "json", "re", "string", "datetime", "collections", "itertools", "functools", "typing", "dataclasses", "sys", "io", "math", "base64", "hashlib", "shlex", "stat", "time", "fnmatch", "os"]);
 const PY_FLAGS = new Set(["-", "-u", "-B", "-E", "-I", "-s", "-S", "-O", "-OO", "-q"]);
-const rePyBanned = /\b(?:system|popen|spawn\w*|exec\w*|eval|fork\w*|subprocess|getattr|setattr|delattr|vars|globals|locals|builtins|importlib|breakpoint|modules|ctypes|pty|kill\w*|remove\w*|unlink|rmdir|rmtree|startfile)\b|(?<![\w.])compile\s*\(|\.\s*f?truncate\s*\(/;
+const rePyBanned = /\b\w*_(?:system|popen|spawn\w*|exec\w*|fork\w*|kill\w*|remove\w*|unlink|rmdir|rmtree)\b|\b(?:system|popen|spawn\w*|exec\w*|eval|fork\w*|subprocess|getattr|setattr|delattr|vars|globals|locals|builtins|importlib|breakpoint|modules|ctypes|pty|kill\w*|remove\w*|unlink|rmdir|rmtree|startfile)\b|(?<![\w.])compile\s*\(|\.\s*f?truncate\s*\(/;
 const rePyAllowedDunder = /__(?:name|main|file)__/g;
 const rePipeOp = /^\|(?!\|)/;
 const BINDING_BUILTINS = new Set(["export", "declare", "typeset", "readonly", "local", "read", "unset"]);
@@ -136,6 +136,12 @@ export function splitSegments(cmd) {
     if (c === "'" || c === '"' || c === "`") {
       q = c;
       cur += c;
+      continue;
+    }
+    if (c === "\\" && i + 1 < cmd.length) {
+      if (cmd[i + 1] === "\n") cur += " ";
+      else cur += c + cmd[i + 1];
+      i++;
       continue;
     }
     if (c === "&" && (cmd[i - 1] === ">" || cmd[i - 1] === "<" || cmd[i + 1] === ">")) {
@@ -235,6 +241,7 @@ function opKind(op) {
 
 const reMktempValue = /^(["']?)\$\(mktemp(?:\s+[^\s()`;|&<>]+)*\s*\)\1$/;
 export const MKTEMP_VALUE = "$TMPDIR/mktemp-made";
+const MKTEMP_CWD = "/tmp/mktemp-made";
 
 function literalValue(raw, value, home) {
   if (reMktempValue.test(raw)) return MKTEMP_VALUE;
@@ -322,6 +329,7 @@ export function isTextOnly(sub) {
   while (toks.length && (isAssignment(toks[0]) || TEXT_PREFIX_BINS.has(toks[0]) || (toks[0] === "-p" && toks.length > 1))) toks = toks.slice(1);
   if (!toks.length) return true;
   const bin = baseName(toks[0]);
+  if ((bin === "awk" || bin === "gawk" || bin === "nawk" || bin === "mawk") && /\bsystem\s*\(|\|\s*"|\|&|getline/.test(sub)) return false;
   if (TEXT_TOOLS.has(bin)) return true;
   if (bin === "git") {
     for (const t of toks.slice(1)) {
@@ -360,7 +368,7 @@ function isFeeder(sub) {
   const toks = commandTokens(sub);
   if (!toks.length) return false;
   const bin = baseName(toks[0]);
-  return bin === "echo" || bin === "printf" || (TEXT_TOOLS.has(bin) && sub.includes("<<<"));
+  return bin === "echo" || bin === "print" || bin === "printf" || (TEXT_TOOLS.has(bin) && sub.includes("<<<"));
 }
 
 function pipedInto(segments, k) {
@@ -531,6 +539,8 @@ export function stripTextHeredocs(cmd) {
       }
     }
     if (end < 0) continue;
+    const closing = /^\s*[})]\s*(.*)$/s.exec(lines[end + 1] || "");
+    if (/^\s*[({]/.test(line.replace(/^\s*(?:then|do|else)\s+/, "")) && closing && !pipeAfterIsReaderOnly(closing[1])) continue;
     const body = lines.slice(i + 1, end);
     if (sink === "python" && !pythonBodyIsData(body)) continue;
     if (!m[2] && body.some((l) => l.includes("$(") || l.includes("`"))) continue;
@@ -583,16 +593,20 @@ function pathKey(p) {
   return process.platform === "win32" ? s.toLowerCase() : s;
 }
 
-function segmentCwds(segments, cwd, home) {
+function segmentCwds(segments, cwd, home, vars = null) {
   const out = [];
   let cur = isAbsPath(cwd) ? resolvePath("/", cwd) : "";
-  for (const { text } of segments) {
+  for (let k = 0; k < segments.length; k++) {
+    const { text } = segments[k];
     out.push(cur);
     const { words, ok } = shellWords(text);
     const bin = (words[0]?.value || "").replace(/^[({]+/, "");
     if (bin !== "cd" && bin !== "pushd" && bin !== "popd") continue;
     const arg = words.slice(1).find((w) => !w.value.startsWith("-") || w.value === "-")?.value;
-    const target = arg === undefined ? home || "" : /^~(?:\/|$)/.test(arg) ? (home ? home + arg.slice(1) : "") : arg;
+    const known = arg !== undefined && vars && vars[k] ? resolveVar(arg, vars[k]) : arg;
+    const tail = known && known.startsWith(MKTEMP_VALUE) ? known.slice(MKTEMP_VALUE.length) : null;
+    const resolved = tail === null ? known : /(^|\/)\.\.(\/|$)/.test(tail) ? "$unknown" : MKTEMP_CWD + tail;
+    const target = arg === undefined ? home || "" : /^~(?:\/|$)/.test(resolved) ? (home ? home + resolved.slice(1) : "") : resolved;
     if (!ok || bin === "popd" || !target || target === "-" || /[$`*?]/.test(target) || (!isAbsPath(target) && !cur)) cur = "";
     else cur = resolvePath(cur, target);
   }
@@ -949,6 +963,7 @@ export function isUncertainDanger(reason) {
 }
 
 const HEREDOC_NOTE = " The match is in a heredoc body fed to an interpreter; if that text is data written into a file, write the file with a plain cat heredoc first.";
+const SUBSTITUTION_NOTE = " The match is inside a command substitution (`$(...)`, backticks or `<(...)`), which the shell runs before the command around it.";
 const QUOTED_NOTE = (bin) => ` The match is inside a quoted string handed to \`${bin}\`, which runs it as a command.`;
 
 function dataAssignments(text) {
@@ -968,9 +983,147 @@ function expandDataVars(text, vars) {
   let out = text;
   for (const [name, value] of vars) {
     out = out.replace(new RegExp(String.raw`\$(?:\{${name}\}|${name}(?!\w))`, "g"), () => value);
-    if (new RegExp(String.raw`\$\{[#!]?${name}(?!\w)`).test(out)) return null;
+    if (new RegExp(String.raw`\$\{[#!]?${name}(?!\w)|\$\{?[=~^]+${name}(?!\w)|\$\{\([^)]*\)${name}(?!\w)`).test(out)) return null;
   }
   return vars.size && /\$\{!/.test(out) ? null : out;
+}
+
+function closingParen(text, open) {
+  let depth = 0;
+  for (let j = open; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\\") {
+      j++;
+      continue;
+    }
+    if (c === "'") {
+      const e = text.indexOf("'", j + 1);
+      if (e < 0) return text.length;
+      j = e;
+      continue;
+    }
+    if (c === '"') {
+      for (j++; j < text.length && text[j] !== '"'; j++) if (text[j] === "\\") j++;
+      continue;
+    }
+    if (c === "<" && text[j + 1] === "<" && text[j + 2] !== "<") {
+      const m = /<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/y;
+      m.lastIndex = j;
+      const h = m.exec(text);
+      if (h) {
+        let line = text.indexOf("\n", m.lastIndex);
+        while (line >= 0) {
+          const next = text.indexOf("\n", line + 1);
+          const body = text.slice(line + 1, next < 0 ? text.length : next);
+          if ((h[1] === "-" ? body.replace(/^\t+/, "") : body) === h[3]) {
+            j = (next < 0 ? text.length : next) - 1;
+            break;
+          }
+          line = next;
+        }
+        if (line < 0) return text.length;
+        continue;
+      }
+    }
+    if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return j;
+  }
+  return text.length;
+}
+
+export function commandSubstitutions(text) {
+  const out = [];
+  let dq = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "#" && !dq && (i === 0 || /\s/.test(text[i - 1]))) {
+      const nl = text.indexOf("\n", i);
+      if (nl < 0) break;
+      i = nl;
+      continue;
+    }
+    if (c === "'" && !dq) {
+      const ansi = text[i - 1] === "$";
+      let e = i + 1;
+      for (; e < text.length && text[e] !== "'"; e++) if (ansi && text[e] === "\\") e++;
+      if (e >= text.length) break;
+      i = e;
+      continue;
+    }
+    if (c === '"') {
+      dq = !dq;
+      continue;
+    }
+    if (c === "`") {
+      const e = text.indexOf("`", i + 1);
+      out.push(text.slice(i + 1, e < 0 ? text.length : e));
+      if (e < 0) break;
+      i = e;
+      continue;
+    }
+    const opener = (c === "$" && text[i + 1] === "(") || (!dq && (c === "<" || c === ">") && text[i + 1] === "(");
+    if (!opener) continue;
+    const j = closingParen(text, i + 1);
+    const arithmetic = c === "$" && text[i + 2] === "(" && text[j - 1] === ")" && closingParen(text, i + 2) === j - 1;
+    if (!arithmetic) out.push(text.slice(i + 2, j));
+    i = j;
+  }
+  return out.filter((b) => b.trim() !== "");
+}
+
+export function printfText(sub) {
+  const { words } = shellWords(sub, { lenient: true });
+  let i = 0;
+  while (i < words.length && (isAssignment(words[i].raw) || TEXT_PREFIX_BINS.has(words[i].value))) i++;
+  if (baseName(words[i]?.value || "") !== "printf") return "";
+  i++;
+  if (words[i]?.value === "-v") i += 2;
+  if (words[i]?.value === "--") i++;
+  const format = words[i]?.value;
+  if (format === undefined) return "";
+  const args = words.slice(i + 1).map((w) => w.value);
+  const conv = /%(?:%|[-+ #0]*\d*(?:\.\d+)?([sbqdiouxXcfeEgG]))/g;
+  let n = 0;
+  let text = "";
+  for (let round = 0; round < 8; round++) {
+    const before = n;
+    text += format.replace(conv, (m, k) => (k ? (args[n++] ?? "") : "%"));
+    if (n >= args.length || n === before) break;
+  }
+  return text.replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+}
+
+export function feederTexts(sub) {
+  const printed = printfText(sub);
+  if (printed) return [printed];
+  const { words } = shellWords(sub, { lenient: true });
+  let i = 0;
+  while (i < words.length && (isAssignment(words[i].raw) || TEXT_PREFIX_BINS.has(words[i].value))) i++;
+  const bin = baseName(words[i]?.value || "");
+  const out = [...quotedStrings(sub)];
+  if (bin === "echo" || bin === "print") {
+    i++;
+    while (i < words.length && (/^-[neErR]+$/.test(words[i].value) || words[i].value === "--")) i++;
+    out.push(words.slice(i).map((w) => w.value).join(" "));
+  }
+  const here = /<<<\s*(.*)$/s.exec(sub);
+  if (here) out.push(shellWords(here[1], { lenient: true }).words.map((w) => w.value).join(" "));
+  return out.filter((s) => s.trim() !== "");
+}
+
+export function feederRunsText(segments, k) {
+  if (!isFeeder(segments[k].text)) return false;
+  return pipedInto(segments, k).some((t) => !isDataReader(t));
+}
+
+const reCommandVar = /^(\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:sudo|env|command|time|nohup|exec)\s+)*)"?\$(?:\{(?:\([^)]*\)|[=~^]*)([A-Za-z_]\w*)\}|[=~^]*([A-Za-z_]\w*))"?(?=\s|$)/;
+
+function expandCommandVar(text, literals) {
+  return text.replace(reCommandVar, (m, pre, a, b) => (literals.has(a || b) ? pre + literals.get(a || b) : m));
 }
 
 function unfollowableUse(text, vars) {
@@ -1068,15 +1221,22 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
   const scans = [];
   const segments = splitSegments(stripped);
   const vars = assignedVars(segments, opts.home);
-  const cwds = check === subcommandReason ? null : segmentCwds(segments, opts.cwd, opts.home);
+  const cwds = segmentCwds(segments, opts.cwd, opts.home, vars);
+  const denyOpts = (k) => (check === subcommandReason ? { ...opts, vars: vars[k], ...(cwds[k] !== cwds[0] ? { cwd: cwds[k], cwdMoved: true } : {}) } : { ...opts, vars: vars[k], cwd: cwds[k] });
   const dataVars = new Map();
+  const literals = new Map();
   const allexport = /\bset\s+(?:-[a-zA-Z]*a\b|-o\s+allexport)/.test(stripped);
   const nestedOpts = { ...opts, nested: true };
   for (let k = 0; k < segments.length; k++) {
     const original = segments[k].text;
+    for (const body of commandSubstitutions(original)) {
+      const rs = guardDepth(body, depth + 1, nestedOpts, check);
+      if (rs) return rs + SUBSTITUTION_NOTE;
+    }
     const assigned = allexport ? null : dataAssignments(original);
     if (assigned) {
       for (const { name, value } of assigned) {
+        literals.set(name, value);
         const text = expandDataVars(value, dataVars);
         if (text === null) return `the variable assignment \`${name}=...\` builds destructive text from another variable in a form the guard cannot follow.`;
         const clean = text.replace(/["'\\`]/g, " ");
@@ -1084,11 +1244,11 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
       }
       continue;
     }
-    let sub = original;
+    let sub = expandCommandVar(original, literals);
     if (dataVars.size) {
       const unfollowed = unfollowableUse(original, dataVars);
       if (unfollowed) return `the variable \`${unfollowed}\` holds destructive text and this command passes it on in a form the guard cannot follow (export, read, unset or an expansion with a modifier).`;
-      sub = expandDataVars(original, dataVars);
+      sub = expandDataVars(sub, dataVars);
       if (sub === null) return "a variable that holds destructive text is expanded with a modifier the guard cannot follow.";
     }
     if (isTextOnly(sub)) {
@@ -1098,9 +1258,9 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
       const receiver = baseName(commandTokens(blocker)[0] || blocker.trim());
       const note = ` The text is piped into \`${receiver}\`, which is not a known data reader and may run it.`;
       scans.push(sub);
-      const rf = check(sub, cwds ? { ...opts, vars: vars[k], cwd: cwds[k] } : { ...opts, vars: vars[k] }, sub);
+      const rf = check(sub, denyOpts(k), sub);
       if (rf) return rf + note;
-      for (const inner of quotedStrings(sub)) {
+      for (const inner of feederTexts(sub)) {
         const ri = guardDepth(inner, depth + 1, nestedOpts, check);
         if (ri) return ri + note;
       }
@@ -1109,7 +1269,7 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
     const [bin] = firstBin(sub);
     const scan = QUOTED_ARG_BINS.has(bin) ? stripQuotedArgs(sub) : sub;
     scans.push(scan);
-    const r = check(scan, cwds ? { ...opts, vars: vars[k], cwd: cwds[k] } : { ...opts, vars: vars[k] }, sub);
+    const r = check(scan, denyOpts(k), sub);
     if (r) return inBody(original) ? r + HEREDOC_NOTE : r;
     if (isWrapper(sub)) {
       for (const inner of quotedStrings(sub)) {
@@ -1157,7 +1317,19 @@ function subcommandReason(s, opts, raw = s) {
   if (rePrismaReset.test(s) || reRailsDrop.test(s) || reArtisanFresh.test(s) || reSequelizeDrop.test(s) || reTypeormDrop.test(s)) return "database resets through an ORM CLI (`prisma migrate reset`, `prisma db push --force-reset`, `rails db:drop`/`db:reset`/`db:schema:load`, `rake db:drop`, `artisan migrate:fresh`/`db:wipe`, `sequelize db:drop`, `typeorm schema:drop`) are denied.";
   if (reWranglerD1.test(s) || reAwsRds.test(s) || reAwsDynamo.test(s) || reAzSqlDb.test(s) || reAzCosmos.test(s) || reGcloudSql.test(s)) return "deleting a managed database (`wrangler d1 delete`, `aws rds delete-db-instance`/`delete-db-cluster`, `aws dynamodb delete-table`, `az sql db delete`, `az cosmosdb ... delete`, `gcloud sql instances/databases delete`) is denied.";
   if (reDdDevice.test(s) || reMkfs.test(s)) return "`dd of=/dev/<device>`, `mkfs` and `wipefs` are denied (they overwrite a block device).";
-  return dockerRmReason(s) || gitBranchReason(s, opts) || gitPushReason(s, opts) || findReason(s, opts) || rmReason(s, opts) || "";
+  return dockerRmReason(s) || gitBranchReason(s, opts) || gitPushReason(s, opts) || findReason(s, opts) || rmReason(s, opts) || rmtreeReason(s, opts) || "";
+}
+
+const reRmtree = /\brmtree\s*\(\s*(?:[rRbBuU]{0,2}(['"])([^'"\n]*)\1|([^,)\s]+))/g;
+
+function rmtreeReason(cmd, opts) {
+  for (const m of cmd.matchAll(reRmtree)) {
+    if (m[2] === undefined) return `\`rmtree(${m[3]})\` deletes a directory tree, and the guard could not check what it would delete; pass a literal path.`;
+    if (m[2] === "") continue;
+    const r = rmTargetReason(m[2], opts, m[2]);
+    if (r) return `${r.replace(/\.$/, "")} (\`rmtree\` is a recursive delete).`;
+  }
+  return "";
 }
 
 function sqlDeleteReason(cmd) {
@@ -1191,7 +1363,15 @@ function findRoots(toks) {
   let i = 0;
   for (; i < toks.length; i++) {
     const t = toks[i];
-    if (t === "-H" || t === "-L" || t === "-P" || /^-O\d*$/.test(t)) continue;
+    if (t === "-H" || t === "-L" || t === "-P" || t === "-E" || t === "-X" || t === "-d" || t === "-s" || t === "-x" || /^-O\d*$/.test(t)) continue;
+    if (t === "--") {
+      for (i++; i < toks.length && !toks[i].startsWith("-") && toks[i] !== "!" && toks[i] !== "(" && toks[i] !== "\\("; i++) roots.push(toks[i]);
+      break;
+    }
+    if (t === "-f" && i + 1 < toks.length) {
+      roots.push(toks[++i]);
+      continue;
+    }
     if (t === "-D") {
       i++;
       continue;
@@ -1206,7 +1386,7 @@ function findRoots(toks) {
 function findRootsReason(roots, opts) {
   for (const root of roots) {
     const norm = normalizeTarget(root);
-    if (!norm.climbs && norm.path === ".") continue;
+    if (!norm.climbs && norm.path === "." && !opts.cwdMoved) continue;
     const r = rmTargetReason(root, opts);
     if (r) return { root, reason: r.replace(/\.$/, "") };
   }
@@ -1233,8 +1413,16 @@ function findReason(cmd, opts) {
 }
 
 function execRmAt(toks, i) {
-  if (toks[i] === "sudo") i++;
+  while (toks[i] === "sudo" || toks[i] === "command" || toks[i] === "env" || toks[i] === "nice" || toks[i] === "nohup" || /^[A-Za-z_]\w*=/.test(toks[i] || "")) i++;
+  if (toks[i]) toks = [...toks.slice(0, i), toks[i].replace(/["'\\]/g, ""), ...toks.slice(i + 1)];
   if (toks[i] === "unlink") return "unlink";
+  if (/^(?:sh|bash|zsh|dash|ksh)$/.test(baseName(toks[i] || "")) && toks[i + 1] === "-c") {
+    const script = [];
+    for (let j = i + 2; j < toks.length && !/^(?:\\?;|\+)$/.test(toks[j]); j++) script.push(toks[j]);
+    const s = script.join(" ");
+    if (!reXargsRm.test(s)) return "";
+    return /(?:^|[\s'"])(?:--recursive|-[a-zA-Z]*[rR][a-zA-Z]*)(?=[\s'"]|$)/.test(s) ? `${baseName(toks[i])} -c 'rm -r ...'` : `${baseName(toks[i])} -c 'rm ...'`;
+  }
   if (!reRmBin.test(toks[i] || "")) return "";
   for (let j = i + 1; j < toks.length; j++) {
     const t = toks[j];
@@ -1271,7 +1459,7 @@ function rmCalls(cmd) {
   for (const m of cmd.matchAll(reRm)) {
     const start = m.index + m[0].length - m[3].length;
     const quoted = !unquotedAt(cmd, start);
-    const args = (quoted ? m[3] : cmd.slice(start)).replace(reBareMktemp, " ");
+    const args = (quoted ? m[3].replace(/['"`)\s]+$/, "") : cmd.slice(start)).replace(reBareMktemp, " ");
     const parsed = shellWords(args, { lenient: quoted });
     let recursive = false;
     const targets = [];
@@ -1289,14 +1477,17 @@ function rmCalls(cmd) {
       targets.push(w);
     }
     if (!parsed.ok) recursive = recursive || reRecursiveFlag.test(args);
-    calls.push({ index: m.index, recursive, targets, ok: parsed.ok, args });
+    calls.push({ index: m.index, recursive, targets, ok: parsed.ok, args, quoted });
   }
   return calls;
 }
 
+const reContainerRun = /^\s*(?:sudo\s+)?(?:docker|podman|nerdctl)\s+(?:-\S+\s+)*(?:container\s+)?(?:run|create)\b/;
+
 function rmReason(cmd, opts) {
+  const inContainer = reContainerRun.test(cmd);
   for (const call of rmCalls(cmd)) {
-    if (!call.recursive) continue;
+    if (!call.recursive || (call.quoted && inContainer)) continue;
     if (leadingBin(cmd.slice(0, call.index)) === "xargs") return "recursive rm through `xargs` is denied: the targets come from stdin and cannot be resolved; write the literal paths.";
     if (!call.ok) return `recursive rm of \`${call.args.trim()}\` is denied: the guard cannot parse its quoting, so it cannot tell which paths are removed; write each path plainly quoted.`;
     for (const w of call.targets) {
@@ -1319,6 +1510,22 @@ function rmTarget(raw, value, vars) {
 function rmTargetReason(raw, opts, value = raw.replace(/^["']+|["']+$/g, "")) {
   const { home, configDir, isCacheDir, isRepoRoot, root = "", cwd = "", vars, declaredOutput } = opts;
   if (value === "") return "";
+  if (opts.cwdMoved && !/^[/~$]/.test(value)) {
+    const plain = value.replace(/\/+$/, "");
+    if (!cwd.startsWith("/")) {
+      if (REGENERABLE_DIRS.has(plain)) return "";
+      return `recursive rm of \`${raw}\` after a \`cd\` to a folder the guard cannot resolve: the guard could not check what it would delete; write the absolute path.`;
+    }
+    const abs = joinPosix(cwd, value);
+    if (cwd.startsWith(MKTEMP_CWD) && abs !== MKTEMP_CWD && !abs.startsWith(MKTEMP_CWD + "/")) return `recursive rm of \`${raw}\` climbs out of a \`mktemp\` folder whose parent the guard cannot know: the guard could not check what it would delete; write the absolute path.`;
+    const base = { ...opts, cwdMoved: false };
+    const r = root.replace(/\/+$/, "");
+    if (r && (abs === r || abs.startsWith(r + "/"))) {
+      const rel = abs === r ? "." : abs.slice(r.length + 1);
+      return rmTargetReason(rel, { ...base, cwd: r }, rel);
+    }
+    return rmTargetReason(abs, base, abs);
+  }
   const target = rmTarget(raw, value, vars);
   const quotedRaw = raw;
   raw = target.shown;
