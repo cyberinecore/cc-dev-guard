@@ -292,7 +292,7 @@ export function assignedVars(segments, home) {
 }
 
 function resolveVar(value, vars) {
-  const m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?=\/|$)/.exec(value);
+  const m = /^\$(?:\{([A-Za-z_]\w*)(?::?\?[^}$`]*)?\}|([A-Za-z_]\w*))(?=\/|$)/.exec(value);
   if (!m || !vars) return value;
   const v = vars.get(m[1] || m[2]);
   return typeof v === "string" ? v + value.slice(m[0].length) : value;
@@ -1530,7 +1530,7 @@ function rmTargetReason(raw, opts, value = raw.replace(/^["']+|["']+$/g, "")) {
   const quotedRaw = raw;
   raw = target.shown;
   if (target.lexical === "") return "";
-  if (target.lexical.startsWith("$") && !VAR_OK.some((p) => target.lexical.startsWith(p))) return `recursive rm of \`${raw}\` is denied: the target is a shell variable the guard cannot resolve; write the literal path. A variable assigned earlier in the same command is followed only across \`;\` and \`&&\`: a \`|\`, \`||\` or \`&\` between the assignment and the rm, or a second assignment, drops it, so move a piped step to its own Bash call.`;
+  if (target.lexical.startsWith("$") && !VAR_OK.some((p) => target.lexical.startsWith(p))) return `recursive rm of \`${raw}\` is denied: the target is a shell variable the guard cannot resolve; write the literal path. A variable assigned a literal path or \`$(mktemp -d)\` earlier in the same command, written as \`"\${D:?}"\` before a \`/\`, is followed only across \`;\` and \`&&\`: a \`|\`, \`||\` or \`&\` between the assignment and the rm, or a second assignment, drops it, so move a piped step to its own Bash call.`;
   if (target.climbs) return `recursive rm of \`${raw}\` is denied: it climbs above the directory it starts from.`;
   const t = target.path;
   if (isHomeCache(t, home) && !reLexicalDots.test(target.lexical)) return "";

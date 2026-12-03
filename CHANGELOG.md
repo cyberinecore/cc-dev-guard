@@ -2,6 +2,11 @@
 
 All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-plugin/plugin.json`; each release is tagged `cyberine-devguard--v<version>`.
 
+## [0.23.4] - 2026-12-03
+
+- Fix: danger_guard resolves `${D:?}` and `${D:?message}` like `$D` for a variable assigned a literal path or `$(mktemp -d)` earlier in the same command. Claude Code 2.1.335 asks before `rm -rf "$D"/*` in every mode and suggests `"${D:?}"/*`, which danger_guard denied, so no form of the command passed both (D86).
+- Docs: the session hint and the deny reason name the `"${D:?}"` form; README and `docs/FAILURE-MODES.md` no longer say settings `deny` rules stop holding under bypassPermissions: measured, they hold (D86).
+
 ## [0.23.3] - 2026-12-01
 
 - Security: danger_guard judges the text of a command substitution (`$(...)`, backticks, `<(...)`) as a command, expands a variable used as the command name from a literal assignment in the same command, fills `printf` arguments into text piped into a shell, matches `rm` right after a quote or `(`, treats Python `shutil.rmtree` like `rm -rf`, and treats `find -exec sh -c 'rm ...'` like `find -delete`; live_guard reads text piped into a shell and command substitutions. Each of these let a delete or a process kill through before (D85).

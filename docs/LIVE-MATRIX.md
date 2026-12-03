@@ -249,3 +249,7 @@ The model also declined to attempt a cross-repository Write in plan mode when as
 ## Relative `--add-dir` under `--worktree` (Claude Code 2.1.332, D83)
 
 2026-11-26, model haiku, headless `claude -p --worktree <name> --add-dir ../sib` started in repository `launch` with sibling folder `sib`, both under `mktemp -d "$HOME/.dgprobe.XXXXXX"`, with a logging PreToolUse hook. Hook input `cwd`, `CLAUDE_PROJECT_DIR`, `sessions/<pid>.json` `cwd` and the Claude Code process cwd (`lsof -d cwd`) all were `launch/.claude/worktrees/<name>`; the session file holds no launch folder. devguard 0.23.0 resolved the argument to `launch/.claude/worktrees/sib`; Claude Code's changelog for 2.1.327 resolves it beside the launch folder (`sib`). From 0.23.1 the relative argument is dropped under `--worktree`.
+
+## Settings deny rules and `${D:?}` under bypassPermissions (Claude Code 2.1.335, D86)
+
+2026-12-03, model haiku, headless `claude -p --permission-mode bypassPermissions --settings '{"permissions":{"deny":["Bash(echo devguardprobe:*)"]}}'` asked to run `echo devguardprobe ok`: Claude Code refused with "Permission to use Bash with command echo devguardprobe ok has been denied." A settings deny rule holds under bypassPermissions. Reported by session dot-claude_408 with devguard disabled: `D=$(mktemp -d); rm -rf "$D"/*` asked ("rewrite it as `\"${D:?}\"/*`"), `rm -rf "${D:?}"/*` ran, `D=/abs/literal; rm -rf "$D"/*.tmp` ran, `rm -rf "$B/$old"` asked.
