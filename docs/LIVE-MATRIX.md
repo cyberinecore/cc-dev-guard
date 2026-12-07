@@ -253,3 +253,16 @@ The model also declined to attempt a cross-repository Write in plan mode when as
 ## Settings deny rules and `${D:?}` under bypassPermissions (Claude Code 2.1.335, D86)
 
 2026-12-03, model haiku, headless `claude -p --permission-mode bypassPermissions --settings '{"permissions":{"deny":["Bash(echo devguardprobe:*)"]}}'` asked to run `echo devguardprobe ok`: Claude Code refused with "Permission to use Bash with command echo devguardprobe ok has been denied." A settings deny rule holds under bypassPermissions. Probes reported from another session with devguard disabled: `D=$(mktemp -d); rm -rf "$D"/*` asked ("rewrite it as `\"${D:?}\"/*`"), `rm -rf "${D:?}"/*` ran, `D=/abs/literal; rm -rf "$D"/*.tmp` ran, `rm -rf "$B/$old"` asked.
+
+## Declined `--add-dir` at the startup trust prompt (Claude Code 2.1.337, D90, task kms5a)
+
+2026-12-07, model haiku, interactive `claude --add-dir <b> --add-dir <c>` in tmux, started in folder `a`, all three plain folders under `mktemp -d "$HOME/.dgprobe.XXXXXX"`, with `CLAUDE_CONFIG_DIR` set to a fresh folder under the same root (the owner's config trusts `/`, so no trust prompt appears there). The first launch completed onboarding; on that first run the prompt offers only "No, exit" (reason `first_run`), so the measured run is the second launch.
+
+| step | screen | process (`ps -o pid,ppid,command`) |
+|---|---|---|
+| before answering | "Adding a new directory: .../b", options "No, start without it" / "Yes, add it", "Esc to exit" | `57478 claude --model haiku --add-dir .../b --add-dir .../c` |
+| No for `b`, Yes for `c` | "Starting without .../b…", then the prompt for `c` again, now with "No, exit" | `57478 /Users/niafam/.local/bin/claude --model haiku --add-dir=.../c` (same pid, `b` gone) |
+| Yes for `c` | session starts: "Started without --add-dir .../b · use /add-dir to add a directory" | unchanged; `sessions/57478.json` `cwd` is `a` |
+| devguard `cliDirs` with `CLAUDE_PID=57478` (working tree, 0.23.4) | | `[{"source":"--add-dir (from ps)","dir":".../c"}]` |
+
+Read from the 2.1.337 binary: `startWithoutAddedFolders` relaunches with `args: Qji(process.argv.slice(2), "--add-dir", declined).argv` and env `CLAUDE_CODE_RELAUNCH_FOLDERS_LEFT_OUT`; the hook env sets `CLAUDE_PID: String(process.pid)`. When a relaunch is not possible (`whyAddedFoldersCannotBeLeftOut`: a prompt given, `-p` or no TTY stdin, `--agent`, `--add-dir` values that differ from what was parsed, a remote session, inside a worktree, already restarted), the button reads "No, exit" and No exits, as Esc always does. A failed relaunch prints "Couldn't restart Claude Code. To go on, start again with the same flags but without --add-dir ..." and exits. So no running session keeps a declined directory in its argv. Not measured: Linux `/proc/<pid>/cmdline` after the re-exec (the pid is kept, so the kernel reports the new argv), and Windows (no argv source there).
