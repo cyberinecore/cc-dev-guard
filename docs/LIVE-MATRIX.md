@@ -253,3 +253,38 @@ The model also declined to attempt a cross-repository Write in plan mode when as
 ## Settings deny rules and `${D:?}` under bypassPermissions (Claude Code 2.1.335, D86)
 
 2026-12-03, model haiku, headless `claude -p --permission-mode bypassPermissions --settings '{"permissions":{"deny":["Bash(echo devguardprobe:*)"]}}'` asked to run `echo devguardprobe ok`: Claude Code refused with "Permission to use Bash with command echo devguardprobe ok has been denied." A settings deny rule holds under bypassPermissions. Probes reported from another session with devguard disabled: `D=$(mktemp -d); rm -rf "$D"/*` asked ("rewrite it as `\"${D:?}\"/*`"), `rm -rf "${D:?}"/*` ran, `D=/abs/literal; rm -rf "$D"/*.tmp` ran, `rm -rf "$B/$old"` asked.
+
+## rm text inside quoted strings that Claude Code parses again (Claude Code 2.1.337, D88)
+
+2026-12-07, task k1cw8, model haiku, headless `claude -p --model haiku --permission-mode bypassPermissions --setting-sources project --output-format stream-json`, run in a folder under `mktemp -d "$HOME/.dgprobe.XXXXXX"` with `W` set to a scratch folder there. Each run asked the model to call Bash once with the exact command; the stream showed the command was sent unchanged in all 63 runs (57 without the plugin, 6 with it). `P` stands for the single-quoted JSON payload `'{"tool_name":"Bash","tool_input":{"command":"for d in a; do rm $W/$d; done"}}'`. "asked" is Claude Code's "Dangerous rm operation detected in `rm $W/$d` ... This requires explicit approval and cannot be auto-allowed", which ends the call in headless mode; "(cmd subst)" marks the variant that adds "(inside a command substitution)".
+
+| shape | Claude Code 2.1.337 |
+|---|---|
+| `printf '%s' P \| cat`, `printf '%s' P \| node hook.mjs` | ran |
+| `printf '%s' P \| (cat)`, `x=$(printf '%s' P \| cat)` | asked (cmd subst) |
+| `f() { cat; }; printf '%s' P \| f`, `printf '%s' P \| { cat; }` | asked |
+| `printf '%s' 'x; rm $W/$d' \| cat` (no group) | ran |
+| `printf '%s' 'x; rm $W/$d' \| cat; (true)` (group elsewhere in the command) | asked (cmd subst) |
+| `for ...; do printf '%s' 'x; rm $W/$d' \| cat; done`, `if true; then ...; fi` | ran: loops and `if` do not count as a group |
+| `` x=`printf '%s' 'x; rm $W/$d'` `` | asked (cmd subst) |
+| `bash -c 'exit 0; rm $W/$d'` (no group) | asked: "this rm is parsed again before it runs" |
+| `bash -c ': rm $W/$d'`, `bash -c 'rm $W/nonexist'` | ran |
+| with `(cat)`: `'x; rm $W/$d'`, `'a && rm $W/$d'`, `'x \| rm $W/$d'`, `'x; rm -rf $W/$d'` | asked |
+| with `(cat)`: `'rm $W/$d'`, `'rm -rf $W/$d'`, `'do rm $W/$d'` (no separator before `rm` inside the string) | ran |
+| with `(cat)`, target after `x; rm`: `$W/*`, `$W/`, `"$W"/*`, `$W/$d/x`, `${W}/${d}`, `"$W/$d"`, `-rf $HOME/*` | asked |
+| with `(cat)`, target after `x; rm`: `$W/x`, `$W`, `$W$d`, `"$W"/x`, `"$W/x"`, `${W}/x`, `${W:?}/x`, `${W:?}/$d`, `$HOME/x`, `/tmp/x`, `/*`, `\$W/\$d` in double quotes | ran |
+| `git log -1 --grep 'x; rm $W/$d'; (true)` | asked: prose arguments are read too once the command has a group |
+| `cat > f <<'EOF'` with `for d in a; do rm $W/$d; done` as body, then `(true)` | ran: heredoc bodies are not read |
+
+The trigger: Claude Code reads a quoted string again when the command also has a `( )` subshell, `{ }` group, function, `$( )` or backticks anywhere, or when the string is handed to `bash -c`; inside the string it splits at `;`, `&&`, `\|`, `\|\|` and `&`, skips `do`/`then`, and asks when an `rm` there has a target that starts with an unguarded variable followed by `/` and then nothing, `*` or another variable. `rm` versus `rm -rf` makes no difference.
+
+With `--plugin-dir` on the working tree (task k1cw8 change), the six reported shapes:
+
+| shape | result |
+|---|---|
+| `printf '%s' P \| cat` | ran |
+| `printf '%s' P \| node /abs/hook.mjs` | ran ("read 77 bytes") |
+| `printf '%s' P \| (cat)` | denied by devguard before Claude Code asked: "the text `rm $W/$d` sits inside a quoted string ... Put a test payload or message that contains rm in a file with the Write tool and pass the path; never inline it in a Bash command." |
+| `cd X; T=X/w; printf '%s' P \| (cd "$T" && node hook.mjs guard)` | denied by devguard, same text |
+| `f() { cat; }; printf '%s' P \| f` | denied by devguard, same text |
+| `f() { printf '%s\n' "$1"; }; f P` | denied by devguard, same text |

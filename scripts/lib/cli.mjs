@@ -18,7 +18,8 @@ import { dangerAskReason, dangerReason, ESCAPE_ENV, isCacheDirTagPath, isDeclare
 import { liveCheck, liveFileReason } from "./liveguard.mjs";
 import { countLaunches, liveStateDir, loadLiveState, RELAUNCH_WINDOW_MS, saveLiveState } from "./livestate.mjs";
 import { mcpWriteTargets } from "./mcpfs.mjs";
-import { GUARDED_FILE_WHYS, render, renderDanger, renderDangerAsk, renderError, renderLive, renderWorktree } from "./output.mjs";
+import { GUARDED_FILE_WHYS, render, renderDanger, renderDangerAsk, renderError, renderLive, renderReparse, renderWorktree } from "./output.mjs";
+import { reparsedRmReason } from "./reparse.mjs";
 import { findRepos, formatScan, makeGh, scanRepo } from "./worktrees.mjs";
 import { denialsReport, fixOf, pruneDecisionLog } from "./denials.mjs";
 import { pruneSessionRecords, recordDirectoryAdded } from "./sources.mjs";
@@ -231,6 +232,8 @@ function bashHook(input, env, deps, now) {
   const config = loadConfig({ env, sessionRoot });
   const git = deps.git || makeGit();
   const allowed = commandAllowed(command, config.allowCommands);
+  const reparse = allowed ? null : reparseCheck(command, { env, config });
+  if (reparse) return logGuard(env, config, input, "danger", reparse, now), reparse;
   const danger = allowed ? null : dangerCheck(command, input, { env, config, sessionRoot, home, cwd, now, git });
   if (danger) return logGuard(env, config, input, "danger", danger, now), danger;
   const live = allowed ? null : liveCommandCheck(command, input, { env, config, sessionRoot, now, tmuxSessionExists: deps.tmuxSessionExists || tmuxSessionExists });
@@ -273,6 +276,12 @@ function dangerCheck(command, input, { env, config, sessionRoot, home, cwd = "",
   const declaredOutput = git && config.regenerablePaths.length ? (dir) => isDeclaredOutput(dir, { git, regenerablePaths: config.regenerablePaths }) : null;
   const reason = dangerReason(command, { home, configDir: env.CLAUDE_CONFIG_DIR || "", protectedBranches: config.protectedBranches, awsS3: config.denyAwsS3Deletes, isCacheDir: (dir) => isCacheDir(dir, { home }), isRepoRoot, root: sessionRoot, cwd, declaredOutput });
   return dangerOut(reason, { env, config, sessionRoot, input, now });
+}
+
+function reparseCheck(command, { env, config }) {
+  if (!config.dangerGuard || env[NO_RM_PROMPT_ENV]) return null;
+  const reason = reparsedRmReason(command);
+  return reason ? renderReparse(reason, { warnings: config.warnings }) : null;
 }
 
 function dangerAskCheck(command, input, { env, config, sessionRoot, home, cwd = "", git }) {

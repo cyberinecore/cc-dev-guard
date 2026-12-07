@@ -240,6 +240,10 @@ export function renderDangerAsk(reason, { input, escapeName, warnings = [], prof
   return decision("ask", withWarnings(`${pluginName}: ${reason}`, warnings));
 }
 
+export function renderReparse(reason, { warnings = [] } = {}) {
+  return decision("deny", withWarnings(`${pluginName}: ${reason}`, warnings));
+}
+
 export function renderError(error, input) {
   const msg = error && error.message ? error.message : String(error);
   return askOrDeny(input, `${pluginName} could not check this write (${msg}), so it cannot tell whether the write stays inside the session's scope.`, "Approve only if you expected this write.");
