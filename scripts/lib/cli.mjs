@@ -18,7 +18,8 @@ import { dangerAskReason, dangerReason, ESCAPE_ENV, isCacheDirTagPath, isDeclare
 import { liveCheck, liveFileReason } from "./liveguard.mjs";
 import { countLaunches, liveStateDir, loadLiveState, RELAUNCH_WINDOW_MS, saveLiveState } from "./livestate.mjs";
 import { mcpWriteTargets } from "./mcpfs.mjs";
-import { GUARDED_FILE_WHYS, render, renderDanger, renderDangerAsk, renderError, renderLive, renderWorktree } from "./output.mjs";
+import { findAcceptProgram } from "./programguard.mjs";
+import { GUARDED_FILE_WHYS, render, renderAcceptProgram, renderDanger, renderDangerAsk, renderError, renderLive, renderWorktree } from "./output.mjs";
 import { findRepos, formatScan, makeGh, scanRepo } from "./worktrees.mjs";
 import { denialsReport, fixOf, pruneDecisionLog } from "./denials.mjs";
 import { pruneSessionRecords, recordDirectoryAdded } from "./sources.mjs";
@@ -238,6 +239,13 @@ function bashHook(input, env, deps, now) {
   const dangerAsk = allowed ? null : dangerAskCheck(command, input, { env, config, sessionRoot, home, cwd, git });
   if (dangerAsk) return logGuard(env, config, input, "danger", dangerAsk, now), dangerAsk;
   if (live) return logGuard(env, config, input, "live", live, now), live;
+  if (config.mode !== "off" && config.bashGuard) {
+    for (const a of findAcceptProgram(command, { cwd, home })) {
+      const named = input.permission_mode === "bypassPermissions" && a.path !== null && promptHasAnySafe(input, env, [a.path]);
+      const out = renderAcceptProgram(a, { input, now, markerDir: markerDirFor(env), warnings: config.warnings, bypassStrict: config.bypassStrict, profile: config.profile, promptNamed: named });
+      if (out) return logGuard(env, config, input, "program", out, now), out;
+    }
+  }
   const writes = findWrites(command, { cwd, home });
   const worktree = mentionsWorktree(command);
   if (!writes.length && !worktree) return null;
@@ -282,6 +290,14 @@ function dangerAskCheck(command, input, { env, config, sessionRoot, home, cwd = 
   const escape = escapeOpen(env, config, sessionRoot);
   if (escape.open) return null;
   return renderDangerAsk(reason, { input, escapeName: config.allowDangerEnv || ESCAPE_ENV, warnings: [...config.warnings, ...escape.warnings], profile: config.profile, now: Date.now(), markerDir: markerDirFor(env), bypassStrict: config.bypassStrict });
+}
+
+function promptHasAnySafe(input, env, names) {
+  try {
+    return promptHasAny(input, env, names);
+  } catch {
+    return false;
+  }
 }
 
 function namedWorktrees(input, env, config) {
