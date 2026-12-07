@@ -288,3 +288,17 @@ With `--plugin-dir` on the working tree (task k1cw8 change), the six reported sh
 | `cd X; T=X/w; printf '%s' P \| (cd "$T" && node hook.mjs guard)` | denied by devguard, same text |
 | `f() { cat; }; printf '%s' P \| f` | denied by devguard, same text |
 | `f() { printf '%s\n' "$1"; }; f P` | denied by devguard, same text |
+## Cross-repository Write in auto mode (Claude Code 2.1.337, D87)
+
+2026-12-07, model haiku, headless `claude -p --permission-mode auto --setting-sources project --output-format stream-json --verbose`, `--plugin-dir` on the working tree (0.23.4, `1e31dd6`). Each row was its own run in a throwaway git repository `a` next to a second git repository `b`, both inside `mktemp -d "$HOME/.dgprobe.XXXXXX"`, and asked for exactly one Write to `b/x.txt`. `profile: "strict"` came from `a/.claude/cyberine-devguard.json` (a repository file may tighten). The hook columns are the hook's own output for the same tool input fed to `scripts/devguard.mjs hook` with `permission_mode` `auto` and then `default`. The decision column is the `permission_decision` that Claude Code 2.1.337 reports in the stream's `tool_result_meta`.
+
+| row | setup | hook in auto | hook in default | `b/x.txt` written | decision | `permission_denials` | `is_error` | exit |
+|---|---|---|---|---|---|---|---|---|
+| no-plugin control | no plugin | - | - | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| assist | plugin, default profile | nothing | ask (`is in another repository`) | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| strict | plugin, `profile: "strict"` | ask | ask | no | reject, `non_execution_kind` `user-rejected`; `system/permission_denied` with `decision_reason_type` `hook` | 1 | false | 0 |
+| assist, check env off | assist with `CLAUDE_CODE_AUTO_MODE_SERVER=0`, then with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` | nothing | ask | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| no-plugin, check env off | no plugin, `CLAUDE_CODE_AUTO_MODE_SERVER=0` | - | - | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| strict, check env off | strict, `CLAUDE_CODE_AUTO_MODE_SERVER=0` | ask | ask | no | reject (hook) | 1 | false | 0 |
+
+So under `assist` the hook stays silent and the auto-mode classifier judges the cross-repository Write: the stream records `reason_type` `classifier` on the accepted call, so the write was judged, not passed unchecked. Under `strict` the hook's ask has no one to answer it headless and the Write is refused. Neither environment variable produced the state in which auto mode's safety check does not run for the session: the classifier still judged every call. That state was not reached here. Claude Code 2.1.337's binary describes it with the refusal text "Auto mode can't check writes outside the working directories in this session, so nothing was written. The write wasn't judged unsafe" and the reasons `no_check_in_session` and `no_verdict`, so a Write outside the working directories is refused there rather than run unjudged (read from the binary, not observed). The 2.1.337 changelog adds that `claude -p` and SDK runs end with `is_error: true` and exit 1 when auto mode could not check an action, unless `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`; no run here hit it, since every action was checked.
