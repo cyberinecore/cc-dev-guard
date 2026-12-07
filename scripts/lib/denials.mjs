@@ -64,6 +64,7 @@ export function fixOf(reason) {
 }
 
 const KINDS = [
+  ["rm-reparsed", /reads that text again as a command/, "rm text in a string Claude Code parses again", "put the payload in a file with the Write tool and pass the path"],
   ["worktree-ignored", /`git worktree remove [^`]*` deletes|worktrees it can name/, "git worktree remove would lose ignored files", "declare the build-output folders the reason names in regenerable_paths, or name the worktree in your prompt"],
   ["worktree-force", /worktree remove (--force|-f)|recursive rm of `[^`]*\.claude\/worktrees/, "forced or rm-based worktree removal", "use plain git worktree remove without --force"],
   ["docker-all", /over `docker ps` without `--filter`|`docker \w+` through `xargs`/, "docker stop/kill/rm over every container", "add --filter label=<label>, name the containers, or use docker compose -p <project>"],
