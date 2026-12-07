@@ -253,3 +253,11 @@ The model also declined to attempt a cross-repository Write in plan mode when as
 ## Settings deny rules and `${D:?}` under bypassPermissions (Claude Code 2.1.335, D86)
 
 2026-12-03, model haiku, headless `claude -p --permission-mode bypassPermissions --settings '{"permissions":{"deny":["Bash(echo devguardprobe:*)"]}}'` asked to run `echo devguardprobe ok`: Claude Code refused with "Permission to use Bash with command echo devguardprobe ok has been denied." A settings deny rule holds under bypassPermissions. Probes reported from another session with devguard disabled: `D=$(mktemp -d); rm -rf "$D"/*` asked ("rewrite it as `\"${D:?}\"/*`"), `rm -rf "${D:?}"/*` ran, `D=/abs/literal; rm -rf "$D"/*.tmp` ran, `rm -rf "$B/$old"` asked.
+
+## MCP server details in hook input, `built_in` (Claude Code 2.1.337, D91)
+
+2026-12-07, task kq99s. The 2.1.337 changelog says hooks now receive `built_in` in the MCP server details. In the binary, the details are built by one helper and spread into the hook input of PreToolUse, PostToolUse, PostToolUseFailure, PermissionDenied and PermissionRequest: `mcp_server: {name, source}` plus `built_in: true` only when the server's data-flow origin is `anthropic` and its provenance check passes. Nothing else sets the key, so an absent key means unknown.
+
+Live capture on 2.1.337: a probe plugin (`--plugin-dir`) with a PreToolUse hook on `mcp__.*` that wrote its stdin to a file, and a zero-dependency stdio MCP server named `probe` with one tool `echo`, loaded with `--mcp-config`, run with headless `claude -p --model haiku --permission-mode bypassPermissions --setting-sources project`. The PreToolUse payload keys were `session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `effort`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id` and `mcp_server`, with `"mcp_server":{"name":"probe","source":"dynamic"}`. A `--mcp-config` server has no `built_in` key, and `source` is `dynamic` for it.
+
+Not measured here: a payload with `built_in: true`. Claude Desktop sets it on its own servers and cannot be produced from a headless CLI run; the key path `mcp_server.built_in` and its boolean `true` value come from reading the binary, not from a captured payload. DevGuard does not read the key (D91).
