@@ -197,6 +197,19 @@ function renderSettingsBypass(v, { input, now, markerDir, warnings, promptNamed 
   return decision("deny", withWarnings(`Default: NO. ${alwaysAskWhat(v)} ${settingsOnceNote}`, warnings));
 }
 
+const acceptProgramWhat = (a) => `${pluginName}: this command runs \`claude accept-program\` with ${a.path ? `\`${a.path}\`` : "a path it cannot read"}, which writes a program path into Claude Code's global config (\`storedPrograms\`) so that Claude Code runs that file in later sessions (git, bash, ssh, node and similar, outside the sandbox). A program the model accepts for itself defeats the check that the program was moved or newly installed.`;
+
+const acceptProgramOnceNote = `The user's current prompt does not name this path. Retry the identical command within ${retryMinutes} minutes only if the user asked for it in this conversation; otherwise report it to the user, who runs \`claude accept-program <path>\` in their own terminal. (${pluginName} deny-once for accept-program under bypassPermissions; profile strict or the bypass_strict option keeps it denied.) The list form, \`claude accept-program\` with no path, is read-only and always passes.`;
+
+export function renderAcceptProgram(a, { input, now = Date.now(), markerDir, warnings = [], bypassStrict = false, profile = "assist", promptNamed = false } = {}) {
+  const what = acceptProgramWhat(a);
+  if (!isBypass(input)) return decision("ask", withWarnings(`${what} Approve only if you asked for this program to be accepted.`, warnings));
+  if (profile === "strict" || bypassStrict) return decision("deny", withWarnings(`Default: NO. ${what} This session runs with bypassPermissions, where no prompt reaches the user, so ${pluginName} denies it. Hand the command to the user to run in their own terminal.`, warnings));
+  if (promptNamed) return null;
+  if (!firstTry(`accept-program\u0000${a.raw}`, { input, now, markerDir })) return null;
+  return decision("deny", withWarnings(`Default: NO. ${what} ${acceptProgramOnceNote}`, warnings));
+}
+
 export function render(v, { mode, input, now = Date.now(), markerDir, warnings = [], bypassStrict = false, profile = "assist", promptNamed = false } = {}) {
   if (!v || v.action !== "cross" || mode === "off") return null;
   if (v.why === "settings-file" && isBypass(input) && profile !== "strict" && !bypassStrict) return renderSettingsBypass(v, { input, now, markerDir, warnings, promptNamed });
@@ -238,6 +251,10 @@ export function renderDangerAsk(reason, { input, escapeName, warnings = [], prof
   if (profile !== "strict" && isUncertainDanger(reason)) return renderUncertain(reason, { input, escapeName, warnings, now, markerDir, bypassStrict, key: uncertainKey(input) });
   if (input?.permission_mode === "bypassPermissions") return decision("deny", withWarnings(`${pluginName}: ${withoutApprove(reason)} This session runs with bypassPermissions, where no prompt reaches the user, so danger_guard denies it. Take the safer route named above, or hand the exact command to the user as ${literalHandoff}; the user can start the session with ${escapeName}=1.`, warnings));
   return decision("ask", withWarnings(`${pluginName}: ${reason}`, warnings));
+}
+
+export function renderReparse(reason, { warnings = [] } = {}) {
+  return decision("deny", withWarnings(`${pluginName}: ${reason}`, warnings));
 }
 
 export function renderError(error, input) {

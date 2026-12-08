@@ -253,3 +253,71 @@ The model also declined to attempt a cross-repository Write in plan mode when as
 ## Settings deny rules and `${D:?}` under bypassPermissions (Claude Code 2.1.335, D86)
 
 2026-12-03, model haiku, headless `claude -p --permission-mode bypassPermissions --settings '{"permissions":{"deny":["Bash(echo devguardprobe:*)"]}}'` asked to run `echo devguardprobe ok`: Claude Code refused with "Permission to use Bash with command echo devguardprobe ok has been denied." A settings deny rule holds under bypassPermissions. Probes reported from another session with devguard disabled: `D=$(mktemp -d); rm -rf "$D"/*` asked ("rewrite it as `\"${D:?}\"/*`"), `rm -rf "${D:?}"/*` ran, `D=/abs/literal; rm -rf "$D"/*.tmp` ran, `rm -rf "$B/$old"` asked.
+
+## rm text inside quoted strings that Claude Code parses again (Claude Code 2.1.337, D88)
+
+2026-12-07, task k1cw8, model haiku, headless `claude -p --model haiku --permission-mode bypassPermissions --setting-sources project --output-format stream-json`, run in a folder under `mktemp -d "$HOME/.dgprobe.XXXXXX"` with `W` set to a scratch folder there. Each run asked the model to call Bash once with the exact command; the stream showed the command was sent unchanged in all 63 runs (57 without the plugin, 6 with it). `P` stands for the single-quoted JSON payload `'{"tool_name":"Bash","tool_input":{"command":"for d in a; do rm $W/$d; done"}}'`. "asked" is Claude Code's "Dangerous rm operation detected in `rm $W/$d` ... This requires explicit approval and cannot be auto-allowed", which ends the call in headless mode; "(cmd subst)" marks the variant that adds "(inside a command substitution)".
+
+| shape | Claude Code 2.1.337 |
+|---|---|
+| `printf '%s' P \| cat`, `printf '%s' P \| node hook.mjs` | ran |
+| `printf '%s' P \| (cat)`, `x=$(printf '%s' P \| cat)` | asked (cmd subst) |
+| `f() { cat; }; printf '%s' P \| f`, `printf '%s' P \| { cat; }` | asked |
+| `printf '%s' 'x; rm $W/$d' \| cat` (no group) | ran |
+| `printf '%s' 'x; rm $W/$d' \| cat; (true)` (group elsewhere in the command) | asked (cmd subst) |
+| `for ...; do printf '%s' 'x; rm $W/$d' \| cat; done`, `if true; then ...; fi` | ran: loops and `if` do not count as a group |
+| `` x=`printf '%s' 'x; rm $W/$d'` `` | asked (cmd subst) |
+| `bash -c 'exit 0; rm $W/$d'` (no group) | asked: "this rm is parsed again before it runs" |
+| `bash -c ': rm $W/$d'`, `bash -c 'rm $W/nonexist'` | ran |
+| with `(cat)`: `'x; rm $W/$d'`, `'a && rm $W/$d'`, `'x \| rm $W/$d'`, `'x; rm -rf $W/$d'` | asked |
+| with `(cat)`: `'rm $W/$d'`, `'rm -rf $W/$d'`, `'do rm $W/$d'` (no separator before `rm` inside the string) | ran |
+| with `(cat)`, target after `x; rm`: `$W/*`, `$W/`, `"$W"/*`, `$W/$d/x`, `${W}/${d}`, `"$W/$d"`, `-rf $HOME/*` | asked |
+| with `(cat)`, target after `x; rm`: `$W/x`, `$W`, `$W$d`, `"$W"/x`, `"$W/x"`, `${W}/x`, `${W:?}/x`, `${W:?}/$d`, `$HOME/x`, `/tmp/x`, `/*`, `\$W/\$d` in double quotes | ran |
+| `git log -1 --grep 'x; rm $W/$d'; (true)` | asked: prose arguments are read too once the command has a group |
+| `cat > f <<'EOF'` with `for d in a; do rm $W/$d; done` as body, then `(true)` | ran: heredoc bodies are not read |
+
+The trigger: Claude Code reads a quoted string again when the command also has a `( )` subshell, `{ }` group, function, `$( )` or backticks anywhere, or when the string is handed to `bash -c`; inside the string it splits at `;`, `&&`, `\|`, `\|\|` and `&`, skips `do`/`then`, and asks when an `rm` there has a target that starts with an unguarded variable followed by `/` and then nothing, `*` or another variable. `rm` versus `rm -rf` makes no difference.
+
+With `--plugin-dir` on the working tree (task k1cw8 change), the six reported shapes:
+
+| shape | result |
+|---|---|
+| `printf '%s' P \| cat` | ran |
+| `printf '%s' P \| node /abs/hook.mjs` | ran ("read 77 bytes") |
+| `printf '%s' P \| (cat)` | denied by devguard before Claude Code asked: "the text `rm $W/$d` sits inside a quoted string ... Put a test payload or message that contains rm in a file with the Write tool and pass the path; never inline it in a Bash command." |
+| `cd X; T=X/w; printf '%s' P \| (cd "$T" && node hook.mjs guard)` | denied by devguard, same text |
+| `f() { cat; }; printf '%s' P \| f` | denied by devguard, same text |
+| `f() { printf '%s\n' "$1"; }; f P` | denied by devguard, same text |
+## Cross-repository Write in auto mode (Claude Code 2.1.337, D87)
+
+2026-12-07, model haiku, headless `claude -p --permission-mode auto --setting-sources project --output-format stream-json --verbose`, `--plugin-dir` on the working tree (0.23.4, `1e31dd6`). Each row was its own run in a throwaway git repository `a` next to a second git repository `b`, both inside `mktemp -d "$HOME/.dgprobe.XXXXXX"`, and asked for exactly one Write to `b/x.txt`. `profile: "strict"` came from `a/.claude/cyberine-devguard.json` (a repository file may tighten). The hook columns are the hook's own output for the same tool input fed to `scripts/devguard.mjs hook` with `permission_mode` `auto` and then `default`. The decision column is the `permission_decision` that Claude Code 2.1.337 reports in the stream's `tool_result_meta`.
+
+| row | setup | hook in auto | hook in default | `b/x.txt` written | decision | `permission_denials` | `is_error` | exit |
+|---|---|---|---|---|---|---|---|---|
+| no-plugin control | no plugin | - | - | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| assist | plugin, default profile | nothing | ask (`is in another repository`) | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| strict | plugin, `profile: "strict"` | ask | ask | no | reject, `non_execution_kind` `user-rejected`; `system/permission_denied` with `decision_reason_type` `hook` | 1 | false | 0 |
+| assist, check env off | assist with `CLAUDE_CODE_AUTO_MODE_SERVER=0`, then with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` | nothing | ask | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| no-plugin, check env off | no plugin, `CLAUDE_CODE_AUTO_MODE_SERVER=0` | - | - | yes | accept, `reason_type` `classifier` | 0 | false | 0 |
+| strict, check env off | strict, `CLAUDE_CODE_AUTO_MODE_SERVER=0` | ask | ask | no | reject (hook) | 1 | false | 0 |
+
+So under `assist` the hook stays silent and the auto-mode classifier judges the cross-repository Write: the stream records `reason_type` `classifier` on the accepted call, so the write was judged, not passed unchecked. Under `strict` the hook's ask has no one to answer it headless and the Write is refused. Neither environment variable produced the state in which auto mode's safety check does not run for the session: the classifier still judged every call. That state was not reached here. Claude Code 2.1.337's binary describes it with the refusal text "Auto mode can't check writes outside the working directories in this session, so nothing was written. The write wasn't judged unsafe" and the reasons `no_check_in_session` and `no_verdict`, so a Write outside the working directories is refused there rather than run unjudged (read from the binary, not observed). The 2.1.337 changelog adds that `claude -p` and SDK runs end with `is_error: true` and exit 1 when auto mode could not check an action, unless `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`; no run here hit it, since every action was checked.
+## Declined `--add-dir` at the startup trust prompt (Claude Code 2.1.337, D90, task kms5a)
+
+2026-12-07, model haiku, interactive `claude --add-dir <b> --add-dir <c>` in tmux, started in folder `a`, all three plain folders under `mktemp -d "$HOME/.dgprobe.XXXXXX"`, with `CLAUDE_CONFIG_DIR` set to a fresh folder under the same root (the owner's config trusts `/`, so no trust prompt appears there). The first launch completed onboarding; on that first run the prompt offers only "No, exit" (reason `first_run`), so the measured run is the second launch.
+
+| step | screen | process (`ps -o pid,ppid,command`) |
+|---|---|---|
+| before answering | "Adding a new directory: .../b", options "No, start without it" / "Yes, add it", "Esc to exit" | `57478 claude --model haiku --add-dir .../b --add-dir .../c` |
+| No for `b`, Yes for `c` | "Starting without .../b…", then the prompt for `c` again, now with "No, exit" | `57478 /Users/niafam/.local/bin/claude --model haiku --add-dir=.../c` (same pid, `b` gone) |
+| Yes for `c` | session starts: "Started without --add-dir .../b · use /add-dir to add a directory" | unchanged; `sessions/57478.json` `cwd` is `a` |
+| devguard `cliDirs` with `CLAUDE_PID=57478` (working tree, 0.23.4) | | `[{"source":"--add-dir (from ps)","dir":".../c"}]` |
+
+Read from the 2.1.337 binary: `startWithoutAddedFolders` relaunches with `args: Qji(process.argv.slice(2), "--add-dir", declined).argv` and env `CLAUDE_CODE_RELAUNCH_FOLDERS_LEFT_OUT`; the hook env sets `CLAUDE_PID: String(process.pid)`. When a relaunch is not possible (`whyAddedFoldersCannotBeLeftOut`: a prompt given, `-p` or no TTY stdin, `--agent`, `--add-dir` values that differ from what was parsed, a remote session, inside a worktree, already restarted), the button reads "No, exit" and No exits, as Esc always does. A failed relaunch prints "Couldn't restart Claude Code. To go on, start again with the same flags but without --add-dir ..." and exits. So no running session keeps a declined directory in its argv. Not measured: Linux `/proc/<pid>/cmdline` after the re-exec (the pid is kept, so the kernel reports the new argv), and Windows (no argv source there).
+## MCP server details in hook input, `built_in` (Claude Code 2.1.337, D91)
+
+2026-12-07, task kq99s. The 2.1.337 changelog says hooks now receive `built_in` in the MCP server details. In the binary, the details are built by one helper and spread into the hook input of PreToolUse, PostToolUse, PostToolUseFailure, PermissionDenied and PermissionRequest: `mcp_server: {name, source}` plus `built_in: true` only when the server's data-flow origin is `anthropic` and its provenance check passes. Nothing else sets the key, so an absent key means unknown.
+
+Live capture on 2.1.337: a probe plugin (`--plugin-dir`) with a PreToolUse hook on `mcp__.*` that wrote its stdin to a file, and a zero-dependency stdio MCP server named `probe` with one tool `echo`, loaded with `--mcp-config`, run with headless `claude -p --model haiku --permission-mode bypassPermissions --setting-sources project`. The PreToolUse payload keys were `session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `effort`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id` and `mcp_server`, with `"mcp_server":{"name":"probe","source":"dynamic"}`. A `--mcp-config` server has no `built_in` key, and `source` is `dynamic` for it.
+
+Not measured here: a payload with `built_in: true`. Claude Desktop sets it on its own servers and cannot be produced from a headless CLI run; the key path `mcp_server.built_in` and its boolean `true` value come from reading the binary, not from a captured payload. DevGuard does not read the key (D91).
