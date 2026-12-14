@@ -253,6 +253,7 @@ On Claude Code 2.1.332 and later the same proven matches, and the `live_guard` d
 - Paths are compared after resolving symlinks and case on the existing part; a case or Unicode variant of a directory that does not exist yet is treated as different (a false ask, never a false pass).
 - Claude Code has its own dangerous-`rm` prompt since 2.1.288, a second layer next to `danger_guard`: it asked before `rm -rf` of a `$(mktemp)` path under bypass (compat report for 2.1.287 to 2.1.289, item 2.1.288#54). From 2.1.311 the undocumented variable `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS` lifts that prompt in bypassPermissions (see `docs/CC-CONTACT-POINTS.md`), which leaves `danger_guard` as the only layer.
 - Plugin hooks do not run on a machine that serves a cloud session as a self-hosted runner: Claude Code 2.1.288 added the message "This folder's hooks and plugin settings are not used while this computer serves a cloud session" (same compat report, `bin:2.1.288:cloud-folder-hooks-withheld`). A project-scoped install gives no guard there.
+- From Claude Code 2.1.346, when Cyberine DevGuard denies a shell line that a skill or slash command runs as it loads, `claude -p` with text or JSON output should exit with status 1 instead of 0 (from the changelog, not yet measured). A CI job that runs such a skill through `claude -p` then fails on that deny.
 
 ## Platforms
 
