@@ -321,3 +321,23 @@ Read from the 2.1.337 binary: `startWithoutAddedFolders` relaunches with `args: 
 Live capture on 2.1.337: a probe plugin (`--plugin-dir`) with a PreToolUse hook on `mcp__.*` that wrote its stdin to a file, and a zero-dependency stdio MCP server named `probe` with one tool `echo`, loaded with `--mcp-config`, run with headless `claude -p --model haiku --permission-mode bypassPermissions --setting-sources project`. The PreToolUse payload keys were `session_id`, `transcript_path`, `cwd`, `prompt_id`, `permission_mode`, `effort`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id` and `mcp_server`, with `"mcp_server":{"name":"probe","source":"dynamic"}`. A `--mcp-config` server has no `built_in` key, and `source` is `dynamic` for it.
 
 Not measured here: a payload with `built_in: true`. Claude Desktop sets it on its own servers and cannot be produced from a headless CLI run; the key path `mcp_server.built_in` and its boolean `true` value come from reading the binary, not from a captured payload. DevGuard does not read the key (D91).
+
+## Skill shell lines under `claude -p`: exit status and piped arguments (Claude Code 2.1.346 and 2.1.348)
+
+2026-12-16, model haiku, headless `claude -p --permission-mode bypassPermissions --setting-sources project --no-session-persistence`, devguard 0.24.0 through `--plugin-dir` where marked. Each run had its own throwaway git repository under `mktemp -d "$HOME/.dgprobe.XXXXXX"` with one dirty file, a project skill with one inline shell line, and a project hook logging PreSkillShellCommand and PreToolUse Bash input. "typed" is the prompt as an argument with stdin empty; "piped" is the prompt on stdin. The denies were confirmed as `skill:<name>` records in `decisions.jsonl`.
+
+| inline line | devguard | prompt | 2.1.346 | 2.1.348 |
+|---|---|---|---|---|
+| `false` (control) | no | typed, text output | exit 1 | exit 1 |
+| `false` (control) | no | typed, JSON output | not run | exit 1 |
+| `git reset --hard` | no | typed, text output | not run | line ran, file reset, exit 0 |
+| `git reset --hard` | yes | typed, text output | denied, file kept, exit 0 | denied, file kept, exit 0 |
+| `git reset --hard` | yes | typed, JSON output | denied, file kept, exit 0 | denied, file kept, exit 0 |
+| `echo $ARGUMENTS >> marker` | no | typed, two words | not run | hook fired, line ran |
+| `echo $ARGUMENTS >> marker` | no | piped, one word | not run | hook fired, line ran |
+| `echo $ARGUMENTS >> marker` | no | piped, two words | hook fired, line ran | hook fired, line did not run, exit 0, stderr "didn't run a shell command that reads piped text" |
+| `echo $ARGUMENTS >> marker` | no | typed, one word, plus other text piped in | not run | hook fired, line did not run, same stderr, exit 0 |
+| `echo loaded >> marker` (no arguments used) | no | piped, two words | not run | hook fired, line ran |
+| `git reset --hard; echo $ARGUMENTS` | yes | piped, two words | denied, file kept, exit 0 | denied, file kept, exit 0 |
+
+In a 2.1.348 run whose skill asked Claude to run a left-over `echo` line itself, the Bash call reached the PreToolUse Bash hook. Not measured: Claude calling the Skill tool in these runs, default and auto permission modes, Windows.
