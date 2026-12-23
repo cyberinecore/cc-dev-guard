@@ -22,3 +22,4 @@ desktop.ini
 *.tmp
 tmp/
 node_modules/
+.contextq/
