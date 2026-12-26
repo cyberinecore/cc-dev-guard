@@ -22,4 +22,4 @@ One JSON object per line, appended by `logGuard` and `logDecision` in `scripts/l
 
 - Add fields; do not rename or remove them.
 - Readers match on the words of `reason` and on its backticked spans, so a reworded reason groups as a new kind of denial. Say so in the release notes.
-- `once` is derived from a reason that starts with `Default: NO.`. A change to that opening must change the test in `logDecision` in the same commit.
+- `once` is derived from a reason that starts with `HELD_OPENING` in `scripts/lib/output.mjs` (`On hold:`; `Default: NO.` up to 0.24.0, still found in older lines). `logDecision` tests the same constant.

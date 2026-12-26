@@ -6,6 +6,8 @@ import { HUB_GRANT_KEY } from "./allowances.mjs";
 import { OPTION_KEYS } from "./config.mjs";
 import { isUncertainDanger } from "./dangerguard.mjs";
 
+export const HELD_OPENING = "On hold:";
+
 const pluginName = NAME;
 const repoConfigFile = REPO_CONFIG_FILE;
 const retryMinutes = RETRY_WINDOW_MS / 60000;
@@ -114,7 +116,7 @@ export function askReason(v) {
 }
 
 export function denyReason(v) {
-  return `Default: NO. \`${v.target}\`${via(v)} is ${v.why === "other-worktree" ? worktreeScope(v) : scopeText(v)}. Retry only if the user explicitly names that target this turn; otherwise report instead. ${fixHint(v)} (${pluginName} deny-once: a retry within ${retryMinutes} minutes passes.)`;
+  return `${HELD_OPENING} \`${v.target}\`${via(v)} is ${v.why === "other-worktree" ? worktreeScope(v) : scopeText(v)}. Retry only if the user explicitly names that target this turn, because the write reaches beyond what this session was given; otherwise tell the user what you wanted to write there. ${fixHint(v)} (${pluginName} deny-once: a retry within ${retryMinutes} minutes passes.)`;
 }
 
 function markerName(input, key) {
@@ -191,10 +193,10 @@ const guardOptionNote = `The change sets a ${pluginName} option, which changes w
 
 function renderSettingsBypass(v, { input, now, markerDir, warnings, promptNamed }) {
   if (promptNamed) return null;
-  if (setsGuardOption(input?.tool_input)) return decision("deny", withWarnings(`Default: NO. ${alwaysAskWhat(v)} ${guardOptionNote}`, warnings));
-  if (setsHubGrant(input?.tool_input)) return decision("deny", withWarnings(`Default: NO. ${alwaysAskWhat(v)} ${hubGrantNote}`, warnings));
+  if (setsGuardOption(input?.tool_input)) return decision("deny", withWarnings(`${HELD_OPENING} ${alwaysAskWhat(v)} ${guardOptionNote}`, warnings));
+  if (setsHubGrant(input?.tool_input)) return decision("deny", withWarnings(`${HELD_OPENING} ${alwaysAskWhat(v)} ${hubGrantNote}`, warnings));
   if (!firstTry(settingsKey(v, input), { input, now, markerDir })) return null;
-  return decision("deny", withWarnings(`Default: NO. ${alwaysAskWhat(v)} ${settingsOnceNote}`, warnings));
+  return decision("deny", withWarnings(`${HELD_OPENING} ${alwaysAskWhat(v)} ${settingsOnceNote}`, warnings));
 }
 
 const acceptProgramWhat = (a) => `${pluginName}: this command runs \`claude accept-program\` with ${a.path ? `\`${a.path}\`` : "a path it cannot read"}, which writes a program path into Claude Code's global config (\`storedPrograms\`) so that Claude Code runs that file in later sessions (git, bash, ssh, node and similar, outside the sandbox). A program the model accepts for itself defeats the check that the program was moved or newly installed.`;
@@ -204,10 +206,10 @@ const acceptProgramOnceNote = `The user's current prompt does not name this path
 export function renderAcceptProgram(a, { input, now = Date.now(), markerDir, warnings = [], bypassStrict = false, profile = "assist", promptNamed = false } = {}) {
   const what = acceptProgramWhat(a);
   if (!isBypass(input)) return decision("ask", withWarnings(`${what} Approve only if you asked for this program to be accepted.`, warnings));
-  if (profile === "strict" || bypassStrict) return decision("deny", withWarnings(`Default: NO. ${what} This session runs with bypassPermissions, where no prompt reaches the user, so ${pluginName} denies it. Hand the command to the user to run in their own terminal.`, warnings));
+  if (profile === "strict" || bypassStrict) return decision("deny", withWarnings(`${what} This session runs with bypassPermissions, where no prompt reaches the user, so ${pluginName} denies it. Hand the command to the user to run in their own terminal.`, warnings));
   if (promptNamed) return null;
   if (!firstTry(`accept-program\u0000${a.raw}`, { input, now, markerDir })) return null;
-  return decision("deny", withWarnings(`Default: NO. ${what} ${acceptProgramOnceNote}`, warnings));
+  return decision("deny", withWarnings(`${HELD_OPENING} ${what} ${acceptProgramOnceNote}`, warnings));
 }
 
 export function render(v, { mode, input, now = Date.now(), markerDir, warnings = [], bypassStrict = false, profile = "assist", promptNamed = false } = {}) {
@@ -235,7 +237,7 @@ function renderUncertain(reason, { input, escapeName, warnings, now, markerDir, 
   if (!isBypass(input)) return decision("ask", withWarnings(`${pluginName}: ${reason} ${pluginName} could not prove this loses data, so it asks instead of denying. Approve only if you expected it.`, warnings));
   if (bypassStrict) return decision("deny", withWarnings(dangerDenyReason(reason, escapeName), warnings));
   if (!firstTry(`danger\u0000${key}`, { input, now, markerDir })) return null;
-  return decision("deny", withWarnings(`Default: NO. ${pluginName}: ${withoutApprove(reason)} ${pluginName} could not prove this loses data. Check the target first (print the variable, or write the literal path); retry the same command only if it is what you meant. (${pluginName} deny-once under bypassPermissions: the same command retried within ${retryMinutes} minutes passes; the bypass_strict option or profile strict keeps it denied.)`, warnings));
+  return decision("deny", withWarnings(`${HELD_OPENING} ${pluginName}: ${withoutApprove(reason)} ${pluginName} could not prove this loses data. Check the target first (print the variable, or write the literal path); retry the same command only if it is what you meant. (${pluginName} deny-once under bypassPermissions: the same command retried within ${retryMinutes} minutes passes; the bypass_strict option or profile strict keeps it denied.)`, warnings));
 }
 
 function uncertainKey(input) {
@@ -274,7 +276,7 @@ export function worktreeReason(v) {
 }
 
 function worktreeOnceReason(v) {
-  return `Default: NO. ${pluginName}: this command runs \`git worktree add\` for \`${v.target}\`, a scratch folder outside \`${v.worktreesDir}\`. A worktree there is easy to lose: the folder goes away and a stale worktree record stays behind. Prefer the Agent tool's isolation "worktree" or EnterWorktree, or a path directly under \`${v.worktreesDir}\`. If the worktree really has to live there, retry the identical command within ${retryMinutes} minutes only if the user asked for a worktree at that path in this conversation, and remove it with \`git worktree remove\` when you are done. (${pluginName} deny-once under bypassPermissions for a worktree in a scratch folder; profile strict or the bypass_strict option keeps it denied.)`;
+  return `${HELD_OPENING} ${pluginName}: this command runs \`git worktree add\` for \`${v.target}\`, a scratch folder outside \`${v.worktreesDir}\`. A worktree there is easy to lose: the folder goes away and a stale worktree record stays behind. Prefer the Agent tool's isolation "worktree" or EnterWorktree, or a path directly under \`${v.worktreesDir}\`. If the worktree really has to live there, retry the identical command within ${retryMinutes} minutes only if the user asked for a worktree at that path in this conversation, and remove it with \`git worktree remove\` when you are done. (${pluginName} deny-once under bypassPermissions for a worktree in a scratch folder; profile strict or the bypass_strict option keeps it denied.)`;
 }
 
 export function renderWorktree(v, { mode, input, warnings = [], profile = "assist", now = Date.now(), markerDir, bypassStrict = false } = {}) {
@@ -299,7 +301,7 @@ export function renderLive(f, { input, now = Date.now(), markerDir, warnings = [
   if (input?.permission_mode === "bypassPermissions") {
     if (f.hard || bypassStrict) return decision("deny", withWarnings(`${pluginName}: ${withoutApprove(f.reason)} This session runs with bypassPermissions, where no prompt reaches the user, so live_guard denies it. Report the command to the user instead of running it another way.`, warnings));
     if (!firstTry(`live\u0000${f.key}`, { input, now, markerDir })) return null;
-    return decision("deny", withWarnings(`Default: NO. ${pluginName}: ${withoutApprove(f.reason)} Retry once only if the user asked for this command this turn or a standing instruction from the user names this action; otherwise report it to the user instead. (${pluginName} live_guard deny-once under bypassPermissions: a retry within ${retryMinutes} minutes passes.)`, warnings));
+    return decision("deny", withWarnings(`${HELD_OPENING} ${pluginName}: ${withoutApprove(f.reason)} Retry once only if the user asked for this command this turn or a standing instruction from the user names this action; otherwise report it to the user instead. (${pluginName} live_guard deny-once under bypassPermissions: a retry within ${retryMinutes} minutes passes.)`, warnings));
   }
   return decision("ask", withWarnings(`${pluginName}: ${f.reason} It changes the user's running machine outside this session's own work. Approve only if you asked for it.`, warnings));
 }

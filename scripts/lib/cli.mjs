@@ -19,7 +19,7 @@ import { liveCheck, liveFileReason } from "./liveguard.mjs";
 import { countLaunches, liveStateDir, loadLiveState, RELAUNCH_WINDOW_MS, saveLiveState } from "./livestate.mjs";
 import { mcpWriteTargets } from "./mcpfs.mjs";
 import { nativeDrive, posixDrive, powershellAllowed, readPowerShell, rewordForPowerShell } from "./powershell.mjs";
-import { GUARDED_FILE_WHYS, render, renderAcceptProgram, renderDanger, renderDangerAsk, renderError, renderLive, renderReparse, renderWorktree } from "./output.mjs";
+import { GUARDED_FILE_WHYS, HELD_OPENING, render, renderAcceptProgram, renderDanger, renderDangerAsk, renderError, renderLive, renderReparse, renderWorktree } from "./output.mjs";
 import { findAcceptProgram } from "./programguard.mjs";
 import { reparsedRmReason } from "./reparse.mjs";
 import { findRepos, formatScan, makeGh, scanRepo } from "./worktrees.mjs";
@@ -78,7 +78,7 @@ function logDecision(env, config, input, verdict, out, now) {
     mkdirSync(env.CLAUDE_PLUGIN_DATA, { recursive: true });
     const home = env.HOME || env.USERPROFILE || "";
     const reason = String(out?.hookSpecificOutput?.permissionDecisionReason || "");
-    const once = /^Default: NO\./.test(reason);
+    const once = reason.startsWith(HELD_OPENING);
     const named = promptNamedTarget(verdict, input, env);
     const base = { time: new Date(now).toISOString(), session: input.session_id ?? "", tool: input.tool_name ?? "", guard: "scope", verdict: word, version: VERSION, why: verdict.why, repo: repoLabel(env, input, home), once, promptNamed: named };
     const target = typeof verdict.target === "string" && home ? verdict.target.split(home).join("~") : verdict.target;
@@ -128,15 +128,15 @@ function logGuard(env, config, input, guard, out, now) {
 }
 
 export const SESSION_HINT = [
-  `${pluginName} denies data-destroying Bash commands; under profile assist a command it cannot prove destructive (a variable target, a specific absolute path) asks, is left to auto mode, or is denied once under bypassPermissions. A command that is really needed and still denied goes to the user to run, as one copy-paste \`!\` command with every target written literally (no variable, glob or \`\$(...)\`), with what was checked that makes it safe. To avoid a stop:`,
-  "- Recursive rm: write the full target path literally, or use a variable assigned a literal path or `$(mktemp -d)` earlier in the same command, and write that variable as `\"${D:?}\"` wherever a `/` follows it (`rm -rf \"${D:?}\"/*`): Claude Code asks before a bare `\"$D\"/*` in every mode; any other variable or command substitution is denied. Between that assignment and the rm, join the parts only with `;` or `&&`: a `|`, `||` or `&` there, or a second assignment, makes the variable unknown, so run a piped step in its own Bash call.",
-  "- Put scratch files in a `mktemp -d` dir, $CLAUDE_JOB_DIR/tmp or <repo>/tmp/; those, and paths below a build or cache dir, may be deleted. A git worktree is not a scratch file: even a throwaway one goes under the repository's `.claude/worktrees/`; to read an old commit use `git show <rev>:<path>` or `git archive` into a scratch dir instead.",
-  "- Text handed to an interpreter or database client (a shell, a remote shell, an SQL client, an inline script) is scanned like a command, so a statement that drops or empties a table, or a recursive delete, inside that text is denied. Write such text to a file with a plain cat heredoc first; that body is not scanned.",
+  `${pluginName} stops shell commands that can destroy data, and each stop says why and what to do instead. To avoid most stops:`,
+  "- Recursive rm: name the target literally, or use a variable set earlier in the same command to a literal path or `$(mktemp -d)`, with only `;` or `&&` in between, written `\"${D:?}\"` before a `/`. The guard has to see what goes.",
+  "- Scratch files go in a `mktemp -d` dir, $CLAUDE_JOB_DIR/tmp or <repo>/tmp/; git worktrees go under `.claude/worktrees/`.",
+  "- Text passed to a shell, an inline script or a database client is read as a command, so write destructive statements to a file with a plain `cat` heredoc first.",
 ].join("\n");
 
-export const NO_RM_PROMPT_NOTICE = `${NO_RM_PROMPT_ENV} is set, so Claude Code's own prompt before a dangerous rm is off in this session and ${pluginName} danger_guard is the only layer between a recursive rm and the files. Never run rm -rf on a path you were not asked to delete.`;
+export const NO_RM_PROMPT_NOTICE = `${NO_RM_PROMPT_ENV} is set, so Claude Code's own prompt before a dangerous rm is off in this session and ${pluginName} danger_guard is the only layer between a recursive rm and the files. Use rm -rf only on a path the user asked to delete or this session created.`;
 
-export const LIVE_HINT = `${pluginName} also guards the user's running machine: stop a process by the PID this session started, never by name, pattern or port, and leave the user's tmux sessions, system settings and launch agents alone; such commands are asked about or denied.`;
+export const LIVE_HINT = `${pluginName} also guards the user's running machine: stop only processes this session started, by PID rather than by name, pattern or port, and leave the user's tmux sessions, system settings and launch agents alone.`;
 
 export function sessionStart(nodeVersion, config = null, env = {}) {
   const major = Number(String(nodeVersion).split(".")[0]);

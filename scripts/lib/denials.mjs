@@ -86,7 +86,7 @@ const KINDS = [
 export function kindOf(guard, reason) {
   if (guard === "error") return { key: "error", label: "internal error", route: "update the plugin; report it if it repeats" };
   for (const [key, re, label, route] of KINDS) if (re.test(reason)) return { key, label, route };
-  return { key: "other", label: reason.replace(/^Default: NO\.\s*/, "").replace(/^cyberine-devguard:\s*/, "").slice(0, 80), route: "see the reason shown to Claude" };
+  return { key: "other", label: reason.replace(/^(?:Default: NO\.|On hold:)\s*/, "").replace(/^cyberine-devguard:\s*/, "").slice(0, 80), route: "see the reason shown to Claude" };
 }
 
 export function denialsReport(env, { days = LOG_RETENTION_DAYS, now = Date.now(), level = "stops" } = {}) {

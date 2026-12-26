@@ -4,7 +4,7 @@ const reVarRootTarget = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})\/(?:$|\*|\$)/;
 const REPARSE_BINS = new Set(["bash", "sh", "zsh", "dash", "ksh", "eval"]);
 const PREFIX_BINS = new Set(["sudo", "env", "command", "builtin", "exec", "nohup", "time"]);
 
-export const REPARSE_HINT = "Put a test payload or message that contains rm in a file with the Write tool and pass the path; never inline it in a Bash command.";
+export const REPARSE_HINT = "Put a test payload or message that contains rm in a file with the Write tool and pass the path instead of inlining it in a Bash command.";
 
 export function withoutHeredocBodies(cmd) {
   const lines = cmd.split("\n");

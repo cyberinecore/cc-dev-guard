@@ -114,7 +114,7 @@
     "session_hint": {
       "type": "boolean",
       "title": "Explain danger_guard at session start",
-      "description": "At session start, give Claude three sentences on how to avoid a danger_guard denial: a recursive rm names its target literally, and text handed to an interpreter or database client is scanned like a command. Nothing is added while this or danger_guard is off.",
+      "description": "At session start, give Claude a short note on how to avoid a danger_guard denial: a recursive rm names its target literally, and text handed to an interpreter or database client is scanned like a command. Nothing is added while this or danger_guard is off.",
       "default": true
     },
     "live_guard": {
