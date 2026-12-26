@@ -158,7 +158,7 @@ export function runHook({ raw, env = namedEnv(process.env), deps = {}, now = Dat
     if (input.tool_name === "Bash") return bashHook(input, env, deps, now);
     if (typeof input.tool_name === "string" && input.tool_name.startsWith("mcp__")) return mcpHook(input, env, deps, now);
     const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
-    const config = loadConfig({ env, sessionRoot });
+    const config = loadConfig({ env, sessionRoot, touches: () => ({ targets: [input.tool_input?.file_path, input.tool_input?.notebook_path], cwd: input.cwd }) });
     const tag = tagWriteCheck([input.tool_input?.file_path, input.tool_input?.notebook_path], { env, config, sessionRoot });
     if (tag) return logGuard(env, config, input, "danger", tag, now), tag;
     const liveFile = liveFileCheck([input.tool_input?.file_path, input.tool_input?.notebook_path], input, { env, config, sessionRoot, now });
@@ -192,7 +192,7 @@ export function runSkillShellHook({ raw, env = namedEnv(process.env), deps = {},
     const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
     const cwd = typeof input.cwd === "string" && isAbsolute(input.cwd) ? input.cwd : sessionRoot;
     const home = env.HOME || env.USERPROFILE || "";
-    const config = loadConfig({ env, sessionRoot });
+    const config = loadConfig({ env, sessionRoot, touches: () => commandTouches(command, { cwd, home }) });
     if (commandAllowed(command, config.allowCommands)) return null;
     const git = deps.git || makeGit();
     const danger = dangerCheck(command, judged, { env, config, sessionRoot, home, cwd, now, git });
@@ -224,13 +224,17 @@ function judgeTarget(decideFn, input, target, isDir, ctx) {
   return ask(join(target, ".devguard-probe"));
 }
 
+function commandTouches(command, { cwd, home }) {
+  return { targets: findWrites(command, { cwd, home }).map((w) => w.target), cwd, command };
+}
+
 function bashHook(input, env, deps, now) {
   const command = input.tool_input?.command;
   if (typeof command !== "string" || command === "") return null;
   const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
   const cwd = typeof input.cwd === "string" && isAbsolute(input.cwd) ? input.cwd : sessionRoot;
   const home = env.HOME || env.USERPROFILE || "";
-  const config = loadConfig({ env, sessionRoot });
+  const config = loadConfig({ env, sessionRoot, touches: () => commandTouches(command, { cwd, home }) });
   const git = deps.git || makeGit();
   const allowed = commandAllowed(command, config.allowCommands);
   const reparse = allowed ? null : reparseCheck(command, { env, config });
@@ -377,7 +381,7 @@ function mcpHook(input, env, deps, now) {
   const targets = mcpWriteTargets(input.tool_name, input.tool_input);
   if (!targets || !targets.length) return null;
   const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
-  const config = loadConfig({ env, sessionRoot });
+  const config = loadConfig({ env, sessionRoot, touches: () => ({ targets: targets.map((t) => t.path), cwd: input.cwd }) });
   const tag = tagWriteCheck(targets.map((t) => t.path), { env, config, sessionRoot });
   if (tag) return logGuard(env, config, input, "danger", tag, now), tag;
   const liveFile = liveFileCheck(targets.map((t) => t.path), input, { env, config, sessionRoot, now });
@@ -432,15 +436,15 @@ function findTranscript(env) {
   return "";
 }
 
-function describeSession(opts, env) {
+function describeSession(opts, env, targets = []) {
   const cwd = resolve(opts.cwd || process.cwd());
   const root = sessionRootOf(opts.root ? resolve(opts.root) : env.CLAUDE_PROJECT_DIR, cwd);
   const transcript = opts.transcript ? resolve(opts.transcript) : findTranscript(env);
-  const config = loadConfig({ env, sessionRoot: root });
+  const config = loadConfig({ env, sessionRoot: root, touches: () => ({ targets, cwd }) });
   const git = makeGit();
   const repo = root ? git.commonDir(root) : "";
   const input = { session_id: env.CLAUDE_CODE_SESSION_ID || "", cwd, transcript_path: transcript };
-  const allowed = allowedDirsFor({ input, env, config, sessionRoot: root });
+  const allowed = allowedDirsFor({ input, env, config, sessionRoot: root, targets: targets.map((t) => resolve(cwd, t)) });
   const via = allowed.via || "transcript";
   const lines = [
     `${pluginName} ${version}`,
@@ -468,6 +472,7 @@ function describeSession(opts, env) {
     `regenerable paths: ${config.regenerablePaths.join(", ") || "none"}`,
     `hub grant in local settings: ${(repo && localHubGrant(git.toplevel(root), git)) || "none"}`,
     `options from the repository's own settings.local.json: ${config.localOptions.join(", ") || "none"}`,
+    ...(config.unreadMain ? [`main checkout options: not read, because ${config.unreadMain} is in a folder macOS guards with a privacy prompt; they apply when a write or command names that folder`] : []),
     `repo config file: ${config.repoFile || "none"}`,
     `protected paths: ${config.protect.join(", ") || "none"}`,
   ];
@@ -478,7 +483,7 @@ function describeSession(opts, env) {
 function explain(opts, env) {
   const target = opts.positional[0];
   if (!target) throw new Error("explain needs a path");
-  const s = describeSession(opts, env);
+  const s = describeSession(opts, env, [target]);
   const input = { session_id: env.CLAUDE_CODE_SESSION_ID || "explain", cwd: s.cwd, transcript_path: s.transcript, tool_name: "Write", tool_input: { file_path: target } };
   const verdict = decide(input, { sessionRoot: s.root, env, config: s.config });
   const lines = [...s.lines, `target: ${target}`];

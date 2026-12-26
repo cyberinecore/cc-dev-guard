@@ -5,6 +5,7 @@ import { parseAllowCommands, parseAppList } from "./allowlist.mjs";
 import { DEFAULT_PROTECTED_BRANCHES } from "./dangerguard.mjs";
 import { makeGit } from "./git.mjs";
 import { realPathOr } from "./paths.mjs";
+import { privacyFilter } from "./privacyfolders.mjs";
 
 const defaultMode = DEFAULT_MODE;
 const modeList = MODES.join(", ");
@@ -43,6 +44,7 @@ export function defaultConfig() {
     allowDangerEnv: "",
     protect: [],
     localOptions: [],
+    unreadMain: "",
     repoFile: null,
     warnings: [],
   };
@@ -130,13 +132,18 @@ function linkedWorktreeMainGuess(sessionRoot) {
   }
 }
 
-export function localOptionValues(sessionRoot, git = null) {
+export function localOptionValues(sessionRoot, git = null, { env = {}, platform = process.platform, touches = null, onSkippedMain = null } = {}) {
   if (typeof sessionRoot !== "string" || !isAbsolute(sessionRoot)) return {};
   let made = git;
   const gitOf = () => (made ||= makeGit());
   const own = trustedOptionEntries(sessionRoot, gitOf());
   const guess = linkedWorktreeMainGuess(sessionRoot);
-  if (!guess || !Object.keys(localOptionEntries(guess)).length) return own;
+  if (!guess) return own;
+  if (platform === "darwin" && privacyFilter({ env, platform, sessionRoot }).closed(guess) && privacyFilter({ env, platform, sessionRoot, ...touches?.() }).closed(guess)) {
+    onSkippedMain?.(guess);
+    return own;
+  }
+  if (!Object.keys(localOptionEntries(guess)).length) return own;
   const g = gitOf();
   if (typeof g.mainRoot !== "function") return own;
   const main = g.mainRoot(sessionRoot);
@@ -329,10 +336,10 @@ function applyRepoFile(c, file) {
   }
 }
 
-export function loadConfig({ env = {}, sessionRoot, git = null } = {}) {
+export function loadConfig({ env = {}, sessionRoot, git = null, platform = process.platform, touches = null } = {}) {
   const c = defaultConfig();
   const w = c.warnings;
-  const local = localOptionValues(sessionRoot, git);
+  const local = localOptionValues(sessionRoot, git, { env, platform, touches, onSkippedMain: (main) => (c.unreadMain = main) });
   c.localOptions = Object.keys(local);
   w.push(...ignoredLocalOnlyWarnings(sessionRoot));
   const untrusted = repoSetOptionKeys(sessionRoot).filter((k) => !(k in local));

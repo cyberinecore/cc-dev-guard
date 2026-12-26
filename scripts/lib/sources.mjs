@@ -3,7 +3,8 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, w
 import { isAbsolute, join, resolve } from "node:path";
 import { configDirOf, homeOf } from "./allowances.mjs";
 import { namedEnv } from "./environment.mjs";
-import { expandHome, resolveDir } from "./paths.mjs";
+import { expandHome } from "./paths.mjs";
+import { privacyFilter } from "./privacyfolders.mjs";
 
 const SESSION_RECORD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -143,11 +144,12 @@ export function cliDirs({ env = {}, deps = {} }) {
 
 export function scopeDirs(ctx) {
   const entries = [...settingsDirs(ctx), ...sessionDirs(ctx), ...cliDirs(ctx)];
+  const filter = ctx.filter || privacyFilter({ env: ctx.env, sessionRoot: ctx.sessionRoot, platform: ctx.deps?.platform });
   const seen = new Set();
   const dirs = [];
   const sources = [];
   for (const e of entries) {
-    const r = resolveDir(e.dir);
+    const r = filter.resolve(e.dir);
     if (!r) continue;
     sources.push({ source: e.source, dir: r });
     if (!seen.has(r)) {

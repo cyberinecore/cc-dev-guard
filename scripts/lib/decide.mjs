@@ -5,6 +5,7 @@ import { defaultConfig, isClaudeSettingsFile, isConfigFile } from "./config.mjs"
 import { PATH_KEYS } from "./constants.mjs";
 import { isSubmoduleOf, makeGit } from "./git.mjs";
 import { isUnder, resolveDir, resolveThroughAncestor } from "./paths.mjs";
+import { privacyFilter } from "./privacyfolders.mjs";
 import { scopeDirs } from "./sources.mjs";
 import { readAllowedDirs, readRelocatedDir } from "./transcript.mjs";
 
@@ -54,16 +55,17 @@ function isTranscript(resolved, configDir) {
   return resolved.endsWith(".jsonl") && isUnder(resolved, projects);
 }
 
-export function allowedDirsFor({ input, env, config, sessionRoot, readDirs = readAllowedDirs, readScope = scopeDirs, readRelocated = readRelocatedDir, deps = {} }) {
+export function allowedDirsFor({ input, env, config, sessionRoot, readDirs = readAllowedDirs, readScope = scopeDirs, readRelocated = readRelocatedDir, targets = [], deps = {} }) {
+  const filter = privacyFilter({ env, sessionRoot, targets, platform: deps.platform });
   if (config.readTranscript) {
-    const t = readDirs(input?.transcript_path);
-    const base = t.ok ? { ...t, via: "transcript" } : { ...readScope({ env, input, sessionRoot, deps }), transcriptReason: t.reason };
-    return withRelocated(base, input, env, readRelocated);
+    const t = readDirs(input?.transcript_path, { filter });
+    const base = t.ok ? { ...t, via: "transcript" } : { ...readScope({ env, input, sessionRoot, deps, filter }), transcriptReason: t.reason };
+    return withRelocated(base, input, env, readRelocated, filter);
   }
-  return readScope({ env, input, sessionRoot, deps });
+  return readScope({ env, input, sessionRoot, deps, filter });
 }
 
-function withRelocated(allowed, input, env, readRelocated) {
+function withRelocated(allowed, input, env, readRelocated, filter) {
   const path = input?.transcript_path;
   if (!allowed.ok || typeof path !== "string" || !isAbsolute(path)) return allowed;
   let resolved;
@@ -74,7 +76,7 @@ function withRelocated(allowed, input, env, readRelocated) {
   }
   const configDir = resolveDir(configDirOf(env));
   if (!configDir || !isTranscript(resolved, configDir)) return allowed;
-  const dir = readRelocated(resolved, input?.session_id);
+  const dir = readRelocated(resolved, input?.session_id, { filter });
   if (!dir) return allowed;
   const sources = [...(allowed.sources || []), { source: "/cd", dir }];
   return { ...allowed, dirs: allowed.dirs.includes(dir) ? allowed.dirs : [...allowed.dirs, dir], sources };
@@ -144,7 +146,7 @@ function judge(raw, { input, env, config, git, readDirs, readScope, cwd, session
 
   if (config.allowIgnored && git.isIgnored(r.dir, r.resolved)) return pass("ignored");
 
-  const allowed = allowedDirsFor({ input, env, config, sessionRoot: s.root, readDirs, readScope, deps });
+  const allowed = allowedDirsFor({ input, env, config, sessionRoot: s.root, readDirs, readScope, targets: [target, r.resolved], deps });
   if (allowed.ok && allowed.dirs.some((d) => isUnder(r.resolved, d))) return pass("allowed-dir");
 
   return {
