@@ -14,7 +14,9 @@ Project facts about CI/CD, filled by hand: read the repo's CI config and record 
 
 Which push lands where.
 
-- none: every push and pull request runs tests and plugin validation only. Once the plugin is listed, the Anthropic directory picks up new commits on its tracked branch or tag (`main` unless changed in the developer portal), so a push to the tracked ref is a release to directory users.
+- none: every push and pull request runs plugin validation only (the test suite left the tree in 0.14.0, D49).
+- GitHub marketplace: `main` is what a new install gets at once. An existing install updates only when `version` in `.claude-plugin/plugin.json` changes, so a version bump on `main` is the release.
+- Anthropic directory: a push is not a release there. The directory has refused every version since v0.17.1 because command hooks and script files are accepted only from Verified organizations, and its listing stays on v0.11.0 (Versions tab read 2026-11-18).
 
 ## Skip CI
 <!-- nf:section skip-ci -->
