@@ -148,6 +148,27 @@ export function sessionStart(nodeVersion, config = null, env = {}) {
 }
 
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+const FILE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
+
+function missingField(input) {
+  const fields = input.tool_input;
+  if (SHELL_TOOLS.has(input.tool_name)) return typeof fields?.command === "string" ? "" : "tool_input.command is missing or not a string";
+  if (!FILE_TOOLS.has(input.tool_name)) return "";
+  const named = [fields?.file_path, fields?.notebook_path].some((p) => typeof p === "string" && p !== "");
+  return named ? "" : "tool_input has no file_path or notebook_path that is a non-empty string";
+}
+
+function shapeCheck(input, env, now) {
+  const missing = missingField(input);
+  if (!missing) return null;
+  const shell = SHELL_TOOLS.has(input.tool_name);
+  const config = loadConfig({ env, sessionRoot: sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd) });
+  const scoped = config.mode !== "off" && (!shell || config.bashGuard || config.worktreeGuard);
+  if (!scoped && !config.dangerGuard && !config.liveGuard) return null;
+  const out = renderError(new Error(missing), input, { shell, warnings: config.warnings });
+  logGuard(env, config, input, "error", out, now);
+  return out;
+}
 
 function readShell(tool, command, { cwd, home, allowCommands }) {
   if (tool !== "PowerShell") return { allowed: commandAllowed(command, allowCommands), danger: command, text: command, programs: command, writes: [], reason: "", reword: (reason) => reason };
@@ -163,6 +184,8 @@ export function runHook({ raw, env = namedEnv(process.env), deps = {}, now = Dat
       return renderError(new Error("the hook input is not valid JSON"));
     }
     if (!input || typeof input !== "object" || Array.isArray(input)) return renderError(new Error("the hook input is not a JSON object"));
+    const unreadable = shapeCheck(input, env, now);
+    if (unreadable) return unreadable;
     if (SHELL_TOOLS.has(input.tool_name)) return bashHook(input, env, deps, now);
     if (typeof input.tool_name === "string" && input.tool_name.startsWith("mcp__")) return mcpHook(input, env, deps, now);
     const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
