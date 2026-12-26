@@ -32,11 +32,11 @@ function snapshotDirs(line) {
   return snap.additionalWorkingDirectories;
 }
 
-export function resolveAllowedDirs(dirs) {
+export function resolveAllowedDirs(dirs, filter = null) {
   const out = [];
   for (const d of dirs) {
     if (typeof d !== "string" || !isAbsolute(d)) continue;
-    const r = resolveDir(d);
+    const r = filter ? filter.resolve(d) : resolveDir(d);
     if (r) out.push(r);
   }
   return out;
@@ -85,8 +85,9 @@ export function readRelocatedDir(transcriptPath, sessionId, options = {}) {
     if (!record || typeof record !== "object" || record.type !== "relocated") return null;
     if (record.sessionId !== sessionId) return unavailable("the last /cd record belongs to another session");
     const dir = record.relocatedCwd;
-    const resolved = typeof dir === "string" && isAbsolute(dir) ? resolveDir(dir) : "";
-    if (!resolved || dirname(resolved) === resolved || !isDirectory(resolved)) return unavailable("the last /cd record names no usable directory");
+    const untouched = typeof dir === "string" && isAbsolute(dir) && !!options.filter?.closed(dir);
+    const resolved = untouched ? options.filter.resolve(dir) : typeof dir === "string" && isAbsolute(dir) ? resolveDir(dir) : "";
+    if (!resolved || dirname(resolved) === resolved || (!untouched && !isDirectory(resolved))) return unavailable("the last /cd record names no usable directory");
     if (!slugMatches(basename(dirname(transcriptPath)), dir, resolved)) return unavailable("the last /cd record names a directory other than the transcript's project folder");
     return { ok: true, dir: resolved };
   });
@@ -96,7 +97,7 @@ export function readRelocatedDir(transcriptPath, sessionId, options = {}) {
 export function readAllowedDirs(transcriptPath, options = {}) {
   return scanTranscript(transcriptPath, options, MARKER, (line) => {
     const dirs = snapshotDirs(line);
-    return dirs ? { ok: true, dirs: resolveAllowedDirs(dirs) } : null;
+    return dirs ? { ok: true, dirs: resolveAllowedDirs(dirs, options.filter) } : null;
   });
 }
 

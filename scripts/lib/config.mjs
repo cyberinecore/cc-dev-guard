@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { DEFAULT_MODE, DEFAULT_PROFILE, LOCAL_OPTION_PREFIX, MODES, OPTION_PREFIX, PROFILES, REPO_CONFIG_FILE } from "./constants.mjs";
 import { parseAllowCommands, parseAppList } from "./allowlist.mjs";
@@ -102,40 +102,56 @@ function localOptionEntries(root) {
   return out;
 }
 
-function trustedOptionEntries(root, git) {
+function trustedOptionEntries(root, git, { baseOf = () => root, warnings = [] } = {}) {
   const entries = localOptionEntries(root);
   if (!Object.keys(entries).length || !localSettingsAreTheUsers(root, git)) return {};
-  for (const k of REPO_RELATIVE_LISTS) if (entries[k] !== undefined) entries[k] = entries[k].split(",").map((s) => s.trim()).filter(Boolean).map((p) => (isAbsolute(p) ? p : join(root, p))).join(",");
+  for (const k of REPO_RELATIVE_LISTS) {
+    if (entries[k] === undefined) continue;
+    const paths = entries[k].split(",").map((s) => s.trim()).filter(Boolean);
+    const relatives = paths.filter((p) => !isAbsolute(p));
+    const base = relatives.length ? baseOf() : root;
+    if (!base) warnings.push(`${k} in ${join(root, ...LOCAL_SETTINGS)}: relative entries (${relatives.join(", ")}) are ignored, because the main checkout of this worktree could not be determined; write them as absolute paths under the main checkout`);
+    entries[k] = paths.filter((p) => base || isAbsolute(p)).map((p) => (isAbsolute(p) ? p : join(base, p))).join(",");
+  }
   return entries;
 }
 
-function linkedWorktreeMainGuess(sessionRoot) {
+function linkedWorktreeOf(sessionRoot) {
   let cur = sessionRoot;
   for (;;) {
     const dotGit = join(cur, ".git");
     try {
       const st = lstatSync(dotGit);
-      if (!st.isFile()) return "";
+      if (!st.isFile()) return null;
       const m = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(readFileSync(dotGit, "utf8"));
-      if (!m) return "";
+      if (!m) return null;
       const gitDir = resolve(cur, m[1]);
       const common = dirname(dirname(gitDir));
-      return basename(dirname(gitDir)) === "worktrees" && basename(common) === ".git" ? dirname(common) : "";
+      return basename(dirname(gitDir)) === "worktrees" ? { top: cur, gitDir, common, guess: basename(common) === ".git" ? dirname(common) : "" } : null;
     } catch (e) {
-      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") return "";
+      if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR") return null;
     }
     const parent = dirname(cur);
-    if (parent === cur) return "";
+    if (parent === cur) return null;
     cur = parent;
   }
 }
 
-export function localOptionValues(sessionRoot, git = null) {
+function mainBase(sessionRoot, linked, git) {
+  const main = typeof git.mainRoot === "function" ? git.mainRoot(sessionRoot) : "";
+  if (!main) return "";
+  if (main === realPathOr(linked.top)) return existsSync(join(linked.gitDir, "commondir")) ? "" : sessionRoot;
+  return join(main, relative(linked.top, sessionRoot));
+}
+
+export function localOptionValues(sessionRoot, git = null, { warnings = [] } = {}) {
   if (typeof sessionRoot !== "string" || !isAbsolute(sessionRoot)) return {};
   let made = git;
   const gitOf = () => (made ||= makeGit());
-  const own = trustedOptionEntries(sessionRoot, gitOf());
-  const guess = linkedWorktreeMainGuess(sessionRoot);
+  const linked = linkedWorktreeOf(sessionRoot);
+  if (!linked) return trustedOptionEntries(sessionRoot, gitOf());
+  const { guess } = linked;
+  const own = trustedOptionEntries(sessionRoot, gitOf(), { baseOf: () => mainBase(sessionRoot, linked, gitOf()), warnings });
   if (!guess || !Object.keys(localOptionEntries(guess)).length) return own;
   const g = gitOf();
   if (typeof g.mainRoot !== "function") return own;
@@ -332,7 +348,7 @@ function applyRepoFile(c, file) {
 export function loadConfig({ env = {}, sessionRoot, git = null } = {}) {
   const c = defaultConfig();
   const w = c.warnings;
-  const local = localOptionValues(sessionRoot, git);
+  const local = localOptionValues(sessionRoot, git, { warnings: w });
   c.localOptions = Object.keys(local);
   w.push(...ignoredLocalOnlyWarnings(sessionRoot));
   const untrusted = repoSetOptionKeys(sessionRoot).filter((k) => !(k in local));

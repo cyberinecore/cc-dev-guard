@@ -477,7 +477,7 @@ function findTranscript(env) {
   return "";
 }
 
-function describeSession(opts, env) {
+function describeSession(opts, env, targets = []) {
   const cwd = resolve(opts.cwd || process.cwd());
   const root = sessionRootOf(opts.root ? resolve(opts.root) : env.CLAUDE_PROJECT_DIR, cwd);
   const transcript = opts.transcript ? resolve(opts.transcript) : findTranscript(env);
@@ -485,7 +485,7 @@ function describeSession(opts, env) {
   const git = makeGit();
   const repo = root ? git.commonDir(root) : "";
   const input = { session_id: env.CLAUDE_CODE_SESSION_ID || "", cwd, transcript_path: transcript };
-  const allowed = allowedDirsFor({ input, env, config, sessionRoot: root });
+  const allowed = allowedDirsFor({ input, env, config, sessionRoot: root, targets: targets.map((t) => resolve(cwd, t)) });
   const via = allowed.via || "transcript";
   const lines = [
     `${pluginName} ${version}`,
@@ -523,7 +523,7 @@ function describeSession(opts, env) {
 function explain(opts, env) {
   const target = opts.positional[0];
   if (!target) throw new Error("explain needs a path");
-  const s = describeSession(opts, env);
+  const s = describeSession(opts, env, [target]);
   const input = { session_id: env.CLAUDE_CODE_SESSION_ID || "explain", cwd: s.cwd, transcript_path: s.transcript, tool_name: "Write", tool_input: { file_path: target } };
   const verdict = decide(input, { sessionRoot: s.root, env, config: s.config });
   const lines = [...s.lines, `target: ${target}`];
