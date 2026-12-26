@@ -5,7 +5,6 @@ import { parseAllowCommands, parseAppList } from "./allowlist.mjs";
 import { DEFAULT_PROTECTED_BRANCHES } from "./dangerguard.mjs";
 import { makeGit } from "./git.mjs";
 import { realPathOr } from "./paths.mjs";
-import { privacyFilter } from "./privacyfolders.mjs";
 
 const defaultMode = DEFAULT_MODE;
 const modeList = MODES.join(", ");
@@ -44,7 +43,6 @@ export function defaultConfig() {
     allowDangerEnv: "",
     protect: [],
     localOptions: [],
-    unreadMain: "",
     repoFile: null,
     warnings: [],
   };
@@ -146,22 +144,15 @@ function mainBase(sessionRoot, linked, git) {
   return join(main, relative(linked.top, sessionRoot));
 }
 
-export function localOptionValues(sessionRoot, git = null, { env = {}, platform = process.platform, touches = null, onSkippedMain = null, warnings = [] } = {}) {
+export function localOptionValues(sessionRoot, git = null, { warnings = [] } = {}) {
   if (typeof sessionRoot !== "string" || !isAbsolute(sessionRoot)) return {};
   let made = git;
   const gitOf = () => (made ||= makeGit());
   const linked = linkedWorktreeOf(sessionRoot);
   if (!linked) return trustedOptionEntries(sessionRoot, gitOf());
   const { guess } = linked;
-  const place = guess || linked.common;
-  const closed = platform === "darwin" && privacyFilter({ env, platform, sessionRoot }).closed(place) && privacyFilter({ env, platform, sessionRoot, ...touches?.() }).closed(place);
-  const own = trustedOptionEntries(sessionRoot, gitOf(), { baseOf: () => (closed ? "" : mainBase(sessionRoot, linked, gitOf())), warnings });
-  if (!guess) return own;
-  if (closed) {
-    onSkippedMain?.(guess);
-    return own;
-  }
-  if (!Object.keys(localOptionEntries(guess)).length) return own;
+  const own = trustedOptionEntries(sessionRoot, gitOf(), { baseOf: () => mainBase(sessionRoot, linked, gitOf()), warnings });
+  if (!guess || !Object.keys(localOptionEntries(guess)).length) return own;
   const g = gitOf();
   if (typeof g.mainRoot !== "function") return own;
   const main = g.mainRoot(sessionRoot);
@@ -354,10 +345,10 @@ function applyRepoFile(c, file) {
   }
 }
 
-export function loadConfig({ env = {}, sessionRoot, git = null, platform = process.platform, touches = null } = {}) {
+export function loadConfig({ env = {}, sessionRoot, git = null } = {}) {
   const c = defaultConfig();
   const w = c.warnings;
-  const local = localOptionValues(sessionRoot, git, { env, platform, touches, onSkippedMain: (main) => (c.unreadMain = main), warnings: w });
+  const local = localOptionValues(sessionRoot, git, { warnings: w });
   c.localOptions = Object.keys(local);
   w.push(...ignoredLocalOnlyWarnings(sessionRoot));
   const untrusted = repoSetOptionKeys(sessionRoot).filter((k) => !(k in local));
