@@ -104,7 +104,7 @@ function worktreeScope(v) {
 }
 
 function via(v) {
-  return v.via ? ` (written by a Bash ${v.via})` : "";
+  return v.via ? ` (written by a ${v.shell === "PowerShell" ? "PowerShell" : "Bash"} ${v.via})` : "";
 }
 
 export function askReason(v) {
@@ -257,9 +257,10 @@ export function renderReparse(reason, { warnings = [] } = {}) {
   return decision("deny", withWarnings(`${pluginName}: ${reason}`, warnings));
 }
 
-export function renderError(error, input) {
+export function renderError(error, input, { shell = false, warnings = [] } = {}) {
   const msg = error && error.message ? error.message : String(error);
-  return askOrDeny(input, `${pluginName} could not check this write (${msg}), so it cannot tell whether the write stays inside the session's scope.`, "Approve only if you expected this write.");
+  if (shell) return askOrDeny(input, `${pluginName} could not check this command (${msg}), so it cannot tell whether the command destroys data or writes outside the session's scope.`, "Approve only if you expected this command.", warnings);
+  return askOrDeny(input, `${pluginName} could not check this write (${msg}), so it cannot tell whether the write stays inside the session's scope.`, "Approve only if you expected this write.", warnings);
 }
 
 export function worktreeReason(v) {
