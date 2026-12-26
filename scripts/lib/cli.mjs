@@ -18,6 +18,7 @@ import { dangerAskReason, dangerReason, ESCAPE_ENV, isCacheDirTagPath, isDeclare
 import { liveCheck, liveFileReason } from "./liveguard.mjs";
 import { countLaunches, liveStateDir, loadLiveState, RELAUNCH_WINDOW_MS, saveLiveState } from "./livestate.mjs";
 import { mcpWriteTargets } from "./mcpfs.mjs";
+import { nativeDrive, posixDrive, powershellAllowed, readPowerShell, rewordForPowerShell } from "./powershell.mjs";
 import { GUARDED_FILE_WHYS, render, renderAcceptProgram, renderDanger, renderDangerAsk, renderError, renderLive, renderReparse, renderWorktree } from "./output.mjs";
 import { findAcceptProgram } from "./programguard.mjs";
 import { reparsedRmReason } from "./reparse.mjs";
@@ -146,6 +147,13 @@ export function sessionStart(nodeVersion, config = null, env = {}) {
   return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: parts.join("\n") } };
 }
 
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+
+function readShell(tool, command, { cwd, home, allowCommands }) {
+  if (tool !== "PowerShell") return { allowed: commandAllowed(command, allowCommands), danger: command, text: command, programs: command, writes: [], reason: "", reword: (reason) => reason };
+  return { ...readPowerShell(command, { cwd, home }), allowed: powershellAllowed(command, allowCommands), powershell: true, reword: rewordForPowerShell };
+}
+
 export function runHook({ raw, env = namedEnv(process.env), deps = {}, now = Date.now() }) {
   let input;
   try {
@@ -155,7 +163,7 @@ export function runHook({ raw, env = namedEnv(process.env), deps = {}, now = Dat
       return renderError(new Error("the hook input is not valid JSON"));
     }
     if (!input || typeof input !== "object" || Array.isArray(input)) return renderError(new Error("the hook input is not a JSON object"));
-    if (input.tool_name === "Bash") return bashHook(input, env, deps, now);
+    if (SHELL_TOOLS.has(input.tool_name)) return bashHook(input, env, deps, now);
     if (typeof input.tool_name === "string" && input.tool_name.startsWith("mcp__")) return mcpHook(input, env, deps, now);
     const sessionRoot = sessionRootOf(env.CLAUDE_PROJECT_DIR, input.cwd);
     const config = loadConfig({ env, sessionRoot });
@@ -184,7 +192,7 @@ export function runSkillShellHook({ raw, env = namedEnv(process.env), deps = {},
   } catch {
     return null;
   }
-  if (!input || typeof input !== "object" || input.tool_name !== "Bash") return null;
+  if (!input || typeof input !== "object" || !SHELL_TOOLS.has(input.tool_name)) return null;
   const command = input.tool_input?.command;
   if (typeof command !== "string" || command === "") return null;
   try {
@@ -193,10 +201,11 @@ export function runSkillShellHook({ raw, env = namedEnv(process.env), deps = {},
     const cwd = typeof input.cwd === "string" && isAbsolute(input.cwd) ? input.cwd : sessionRoot;
     const home = env.HOME || env.USERPROFILE || "";
     const config = loadConfig({ env, sessionRoot });
-    if (commandAllowed(command, config.allowCommands)) return null;
+    const shell = readShell(input.tool_name, command, { cwd, home, allowCommands: config.allowCommands });
+    if (shell.allowed) return null;
     const git = deps.git || makeGit();
-    const danger = dangerCheck(command, judged, { env, config, sessionRoot, home, cwd, now, git });
-    const live = danger ? null : liveCommandCheck(command, judged, { env, config, sessionRoot, now, tmuxSessionExists: deps.tmuxSessionExists || tmuxSessionExists });
+    const danger = dangerCheck(shell, judged, { env, config, sessionRoot, home, cwd, now, git });
+    const live = danger ? null : liveCommandCheck(shell, judged, { env, config, sessionRoot, now, tmuxSessionExists: deps.tmuxSessionExists || tmuxSessionExists });
     const out = [danger, live].find((o) => o?.hookSpecificOutput?.permissionDecision === "deny");
     if (!out) return null;
     const skillOut = { ...out, hookSpecificOutput: { ...out.hookSpecificOutput, hookEventName: "PreSkillShellCommand" } };
@@ -232,36 +241,37 @@ function bashHook(input, env, deps, now) {
   const home = env.HOME || env.USERPROFILE || "";
   const config = loadConfig({ env, sessionRoot });
   const git = deps.git || makeGit();
-  const allowed = commandAllowed(command, config.allowCommands);
-  const reparse = allowed ? null : reparseCheck(command, { env, config });
+  const shell = readShell(input.tool_name, command, { cwd, home, allowCommands: config.allowCommands });
+  const allowed = shell.allowed;
+  const reparse = allowed || shell.powershell ? null : reparseCheck(command, { env, config });
   if (reparse) return logGuard(env, config, input, "danger", reparse, now), reparse;
-  const danger = allowed ? null : dangerCheck(command, input, { env, config, sessionRoot, home, cwd, now, git });
+  const danger = allowed ? null : dangerCheck(shell, input, { env, config, sessionRoot, home, cwd, now, git });
   if (danger) return logGuard(env, config, input, "danger", danger, now), danger;
-  const live = allowed ? null : liveCommandCheck(command, input, { env, config, sessionRoot, now, tmuxSessionExists: deps.tmuxSessionExists || tmuxSessionExists });
+  const live = allowed ? null : liveCommandCheck(shell, input, { env, config, sessionRoot, now, tmuxSessionExists: deps.tmuxSessionExists || tmuxSessionExists });
   if (live && live.hookSpecificOutput?.permissionDecision === "deny") return logGuard(env, config, input, "live", live, now), live;
-  const dangerAsk = allowed ? null : dangerAskCheck(command, input, { env, config, sessionRoot, home, cwd, git });
+  const dangerAsk = allowed ? null : dangerAskCheck(shell, input, { env, config, sessionRoot, home, cwd, git });
   if (dangerAsk) return logGuard(env, config, input, "danger", dangerAsk, now), dangerAsk;
   if (live) return logGuard(env, config, input, "live", live, now), live;
   if (config.mode !== "off" && config.bashGuard) {
-    for (const a of findAcceptProgram(command, { cwd, home })) {
+    for (const a of findAcceptProgram(shell.programs, { cwd, home })) {
       const named = input.permission_mode === "bypassPermissions" && a.path !== null && promptHasAnySafe(input, env, [a.path]);
       const out = renderAcceptProgram(a, { input, now, markerDir: markerDirFor(env), warnings: config.warnings, bypassStrict: config.bypassStrict, profile: config.profile, promptNamed: named });
       if (out) return logGuard(env, config, input, "program", out, now), out;
     }
   }
-  const writes = findWrites(command, { cwd, home });
-  const worktree = mentionsWorktree(command);
+  const writes = [...shell.writes, ...findWrites(shell.programs, { cwd, home })];
+  const worktree = mentionsWorktree(shell.programs);
   if (!writes.length && !worktree) return null;
   if (config.mode === "off") return null;
   if (worktree && config.worktreeGuard) {
-    const out = renderWorktree(judgeWorktreeAdds(command, { cwd, home, git, env }), { mode: config.mode, input, warnings: config.warnings, profile: config.profile, now, markerDir: markerDirFor(env), bypassStrict: config.bypassStrict });
+    const out = renderWorktree(judgeWorktreeAdds(shell.programs, { cwd, home, git, env }), { mode: config.mode, input, warnings: config.warnings, profile: config.profile, now, markerDir: markerDirFor(env), bypassStrict: config.bypassStrict });
     if (out) return out;
   }
   if (!config.bashGuard) return null;
   for (const w of writes) {
     const verdict = judgeTarget((deps.decide || decide), { ...input, tool_name: "Bash" }, w.target, w.isDir, { sessionRoot, env, config, deps: { git } });
     if (verdict.action !== "cross") continue;
-    const shown = { ...verdict, target: w.target, via: w.how };
+    const shown = { ...verdict, target: w.target, via: w.how, shell: input.tool_name };
     const out = render(shown, { mode: config.mode, input, now, markerDir: markerDirFor(env), warnings: config.warnings, bypassStrict: config.bypassStrict, profile: config.profile, promptNamed: namedByPrompt(shown, input, env) });
     logDecision(env, config, input, shown, out, now);
     if (out) return out;
@@ -279,11 +289,23 @@ function escapeOpen(env, config, sessionRoot) {
   return { open: false, warnings };
 }
 
-function dangerCheck(command, input, { env, config, sessionRoot, home, cwd = "", now, git = null }) {
+function dangerCheck(shell, input, { env, config, sessionRoot, home, cwd = "", now, git = null }) {
   if (!config.dangerGuard) return null;
   const declaredOutput = git && config.regenerablePaths.length ? (dir) => isDeclaredOutput(dir, { git, regenerablePaths: config.regenerablePaths }) : null;
-  const reason = dangerReason(command, { home, configDir: env.CLAUDE_CONFIG_DIR || "", protectedBranches: config.protectedBranches, awsS3: config.denyAwsS3Deletes, isCacheDir: (dir) => isCacheDir(dir, { home }), isRepoRoot, root: sessionRoot, cwd, declaredOutput });
-  return dangerOut(reason, { env, config, sessionRoot, input, now });
+  const shown = shell.powershell ? (path) => posixDrive(path, home) : (path) => path;
+  const onDisk = shell.powershell ? nativeDrive : (path) => path;
+  const reason = shell.reason || dangerReason(shell.danger, {
+    home: shown(home),
+    configDir: shown(env.CLAUDE_CONFIG_DIR || ""),
+    protectedBranches: config.protectedBranches,
+    awsS3: config.denyAwsS3Deletes,
+    isCacheDir: (dir) => isCacheDir(onDisk(dir), { home }),
+    isRepoRoot: (dir) => isRepoRoot(onDisk(dir)),
+    root: shown(sessionRoot),
+    cwd: shown(cwd),
+    declaredOutput: declaredOutput && ((dir) => declaredOutput(onDisk(dir))),
+  });
+  return dangerOut(shell.reword(reason), { env, config, sessionRoot, input, now });
 }
 
 function reparseCheck(command, { env, config }) {
@@ -292,13 +314,13 @@ function reparseCheck(command, { env, config }) {
   return reason ? renderReparse(reason, { warnings: config.warnings }) : null;
 }
 
-function dangerAskCheck(command, input, { env, config, sessionRoot, home, cwd = "", git }) {
+function dangerAskCheck(shell, input, { env, config, sessionRoot, home, cwd = "", git }) {
   if (!config.dangerGuard) return null;
-  const reason = dangerAskReason(command, { home, configDir: env.CLAUDE_CONFIG_DIR || "", protectedBranches: config.protectedBranches, isCacheDir: (dir) => isCacheDir(dir, { home }), isRepoRoot, root: sessionRoot, cwd, git, regenerablePaths: config.regenerablePaths, named: namedWorktrees(input, env, config) });
+  const reason = dangerAskReason(shell.text, { home, configDir: env.CLAUDE_CONFIG_DIR || "", protectedBranches: config.protectedBranches, isCacheDir: (dir) => isCacheDir(dir, { home }), isRepoRoot, root: sessionRoot, cwd, git, regenerablePaths: config.regenerablePaths, named: namedWorktrees(input, env, config) });
   if (!reason) return null;
   const escape = escapeOpen(env, config, sessionRoot);
   if (escape.open) return null;
-  return renderDangerAsk(reason, { input, escapeName: config.allowDangerEnv || ESCAPE_ENV, warnings: [...config.warnings, ...escape.warnings], profile: config.profile, now: Date.now(), markerDir: markerDirFor(env), bypassStrict: config.bypassStrict });
+  return renderDangerAsk(shell.reword(reason), { input, escapeName: config.allowDangerEnv || ESCAPE_ENV, warnings: [...config.warnings, ...escape.warnings], profile: config.profile, now: Date.now(), markerDir: markerDirFor(env), bypassStrict: config.bypassStrict });
 }
 
 function promptHasAnySafe(input, env, names) {
@@ -338,12 +360,12 @@ function liveRender(finding, input, { env, config, sessionRoot, now }) {
   return renderLive(finding, { input, now, markerDir: markerDirFor(env), warnings: [...config.warnings, ...escape.warnings], bypassStrict: config.bypassStrict, escapeName: config.allowDangerEnv || ESCAPE_ENV, profile: config.profile });
 }
 
-function liveCommandCheck(command, input, ctx) {
+function liveCommandCheck(shell, input, ctx) {
   const { env, config, now } = ctx;
   if (!config.liveGuard) return null;
   const dir = liveStateDir(env);
   const state = loadLiveState(dir, input.session_id);
-  const result = liveCheck(command, { desktop: config.liveGuardDesktop, owned: new Set(state.owned), sessionExists: (name) => ctx.tmuxSessionExists(name, env) });
+  const result = liveCheck(shell.text, { desktop: config.liveGuardDesktop, owned: new Set(state.owned), sessionExists: (name) => ctx.tmuxSessionExists(name, env) });
   let finding = result.finding;
   if (result.created.length || result.launches.length) {
     for (const name of result.created) if (!state.owned.includes(name)) state.owned.push(name);
@@ -352,7 +374,7 @@ function liveCommandCheck(command, input, ctx) {
     const over = config.relaunchLimit > 0 ? counts.find((c) => c.count > config.relaunchLimit) : null;
     if (over && finding?.level !== "deny") finding = { level: "ask", hard: true, key: `relaunch:${over.app}`, reason: `\`${over.app}\` has been launched or brought to the front ${over.count} times by this session in the last ${RELAUNCH_WINDOW_MS / 60000} minutes (relaunch_limit ${config.relaunchLimit}). Each relaunch takes focus and interrupts the user; check the app another way (logs, a test, a screenshot of a window you own) or ask the user.` };
   }
-  return finding ? liveRender(finding, input, ctx) : null;
+  return finding ? liveRender({ ...finding, reason: shell.reword(finding.reason) }, input, ctx) : null;
 }
 
 function tmuxSessionExists(name, env) {

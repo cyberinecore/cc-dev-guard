@@ -104,7 +104,7 @@ function worktreeScope(v) {
 }
 
 function via(v) {
-  return v.via ? ` (written by a Bash ${v.via})` : "";
+  return v.via ? ` (written by a ${v.shell === "PowerShell" ? "PowerShell" : "Bash"} ${v.via})` : "";
 }
 
 export function askReason(v) {
