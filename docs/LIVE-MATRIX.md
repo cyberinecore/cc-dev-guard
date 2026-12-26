@@ -341,3 +341,14 @@ Not measured here: a payload with `built_in: true`. Claude Desktop sets it on it
 | `git reset --hard; echo $ARGUMENTS` | yes | piped, two words | denied, file kept, exit 0 | denied, file kept, exit 0 |
 
 In a 2.1.348 run whose skill asked Claude to run a left-over `echo` line itself, the Bash call reached the PreToolUse Bash hook. Not measured: Claude calling the Skill tool in these runs, default and auto permission modes, Windows.
+
+## Monitor commands and the Bash matcher (Claude Code 2.1.356, task T43)
+
+2026-12-23, headless `claude -p` with a hook that logs its input.
+
+| call | matcher | `tool_name` | `tool_use_id` | result |
+|---|---|---|---|---|
+| one Monitor call | `*` | `Monitor` | same id in both rows | hook fired |
+| the same Monitor call | `Bash` | `Bash`, with `tool_input.command` | same id in both rows | hook fired |
+
+So the Bash hook of Cyberine DevGuard receives Monitor commands. The Claude Code hooks page documents this from 2.1.314 and says a hook can deny such a command. Not measured here: whether a Cyberine DevGuard deny stops a Monitor command.
