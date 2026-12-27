@@ -2,6 +2,14 @@
 
 All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-plugin/plugin.json`; each release is tagged `cyberine-devguard--v<version>`.
 
+## [0.25.0] - 2026-12-27
+
+- Security: commands of the PowerShell tool are guarded like Bash commands: destructive commands, writes into another repository and stops of processes the session did not start. Before this the hook did not run for that tool at all. Not measured in a live Windows session yet (D92).
+- Security: a guarded tool whose input the hook cannot read (a missing or non-text `command` or `file_path`) now asks, and is denied under `bypassPermissions`, instead of passing in silence (D93).
+- Fix: on macOS a write to an unrelated repository no longer touches recorded directories under Desktop, Documents, Downloads, iCloud and similar folders, which could raise a privacy prompt for `node` (D94). The options `extra_allowed_dirs`, `hub_repos` and `protect` still read their own paths.
+- Fix: a relative `regenerable_paths` entry in a linked worktree's `.claude/settings.local.json` resolves against the main checkout (D95).
+- Change: the session hint is about 650 characters instead of 1,657, and deny-once reasons open with `On hold:` instead of `Default: NO.`. No verdict changes. A tool that groups denials by reason text sees the reworded ones as new (D97, `docs/DECISION-LOG.md`).
+
 ## [0.23.4] - 2026-12-03
 
 - Fix: danger_guard resolves `${D:?}` and `${D:?message}` like `$D` for a variable assigned a literal path or `$(mktemp -d)` earlier in the same command. Claude Code 2.1.335 asks before `rm -rf "$D"/*` in every mode and suggests `"${D:?}"/*`, which danger_guard denied, so no form of the command passed both (D86).
