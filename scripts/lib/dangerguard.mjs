@@ -1,3 +1,4 @@
+import { listDeletes } from "./listdelete.mjs";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { realPathOr } from "./paths.mjs";
 
@@ -1205,6 +1206,7 @@ function loopDeleteReason(segments, vars, opts) {
       }
     }
   }
+  hits.push(...listDeletes(segments, { splitSegments, shellWords, removesVar, readTargets }));
   for (const { toks, idx, what } of hits) {
     const { roots } = findRoots(toks);
     const hit = findRootsReason(roots, { ...opts, vars: vars[idx] });

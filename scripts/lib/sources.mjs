@@ -93,7 +93,7 @@ export function recordDirectoryAdded(input, env = namedEnv(process.env)) {
   return true;
 }
 
-export function parseAddDirs(argv, cwd) {
+export function parseAddDirs(argv, cwd, home = "") {
   const out = [];
   let worktree = false;
   for (let i = 0; i < argv.length; i++) {
@@ -107,7 +107,7 @@ export function parseAddDirs(argv, cwd) {
     if (a !== "--add-dir") continue;
     while (i + 1 < argv.length && !argv[i + 1].startsWith("-")) out.push(argv[++i]);
   }
-  return out.filter(Boolean).map((d) => (isAbsolute(d) ? d : cwd && !worktree ? resolve(cwd, d) : "")).filter(Boolean);
+  return out.filter(Boolean).map((d) => expandHome(d, home) || d).map((d) => (isAbsolute(d) ? d : cwd && !worktree ? resolve(cwd, d) : "")).filter(Boolean);
 }
 
 function processArgv(pid) {
@@ -139,7 +139,7 @@ export function cliDirs({ env = {}, deps = {} }) {
   if (!pid) return [];
   const got = (deps.processArgv || processArgv)(pid);
   if (!got) return [];
-  return parseAddDirs(got.argv, launchCwd(env, pid)).map((dir) => ({ source: got.exact ? "--add-dir" : "--add-dir (from ps)", dir }));
+  return parseAddDirs(got.argv, launchCwd(env, pid), homeOf(env)).map((dir) => ({ source: got.exact ? "--add-dir" : "--add-dir (from ps)", dir }));
 }
 
 export function scopeDirs(ctx) {

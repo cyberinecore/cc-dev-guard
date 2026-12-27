@@ -63,7 +63,7 @@ export function allowanceDirs({ env = {}, input = {}, config, sessionRoot, git }
   return { configDir, dirs };
 }
 
-export function matchAllowance(resolved, ctx) {
+export function matchAllowance(resolved, ctx, resolve = resolveDir) {
   const { configDir, dirs } = allowanceDirs(ctx);
   const projects = resolveDir(join(configDir, "projects"));
   const rel = relative(projects, resolved);
@@ -72,7 +72,7 @@ export function matchAllowance(resolved, ctx) {
     if (parts.length >= 2 && parts[0] !== "" && parts[1] === "memory") return "auto-memory";
   }
   for (const { kind, dir } of dirs) {
-    if (isUnder(resolved, resolveDir(dir))) return kind;
+    if (isUnder(resolved, resolve(dir))) return kind;
   }
   return "";
 }

@@ -2,6 +2,12 @@
 
 All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-plugin/plugin.json`; each release is tagged `cyberine-devguard--v<version>`.
 
+## [Unreleased]
+
+- Security: danger_guard follows a file list from `find` or `fd` to the `rm` that uses it, through groups, variables, arrays, list files, `xargs`, `parallel` and `fd --exec`, and gives it the verdict of `find -delete` (D100).
+- Fix: `--add-dir=~/x` and `--add-dir '~/x'` count as the home folder, as in Claude Code (D98).
+- Fix: on macOS `extra_allowed_dirs`, `hub_repos` and the memory folder options no longer touch Desktop, Documents and similar folders on a write elsewhere (D99).
+
 ## [0.25.0] - 2026-12-27
 
 - Security: commands of the PowerShell tool are guarded like Bash commands: destructive commands, writes into another repository and stops of processes the session did not start. Before this the hook did not run for that tool at all. Not measured in a live Windows session yet (D92).

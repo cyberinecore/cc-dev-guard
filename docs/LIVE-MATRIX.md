@@ -352,3 +352,26 @@ In a 2.1.348 run whose skill asked Claude to run a left-over `echo` line itself,
 | the same Monitor call | `Bash` | `Bash`, with `tool_input.command` | same id in both rows | hook fired |
 
 So the Bash hook of Cyberine DevGuard receives Monitor commands. The Claude Code hooks page documents this from 2.1.314 and says a hook can deny such a command. Not measured here: whether a Cyberine DevGuard deny stops a Monitor command.
+
+## Rows measured with a scripted model (Claude Code 2.1.358, 2026-12-27)
+
+Linux, native build, this repository through `--plugin-dir` beside a plugin that logs every hook input. The model was a local HTTP server that answers with fixed tool calls, set through `ANTHROPIC_BASE_URL`, so these rows show what Claude Code and the hooks do and say nothing about how a real model reacts. Interactive rows were driven through tmux. Each run had its own throwaway repositories and config folder.
+
+| task | what | mode | observed |
+|---|---|---|---|
+| T17, D72 | `git worktree add` into a folder under `/tmp`, twice | bypass | first held with the scratch-folder reason, the identical retry ran |
+| T34, D86 | `D=$(mktemp -d); ...; rm -rf "${D:?}"/*` | bypass, and default with Bash allowed | ran, no stop from Cyberine DevGuard or Claude Code |
+| T43 | Monitor with `git reset --hard` | bypass | refused with `PreToolUse:Monitor hook error` and the danger_guard reason, the file kept its change; a harmless Monitor command started and ran |
+| T24, D82 | skill line `git reset --hard`, `/wipe` typed, no allow rule | default | Claude Code refused it itself ("This command requires approval") |
+| T24, D82 | the same line, typed and through the Skill tool, with `Bash(git reset:*)` allowed | default | blocked by the hook, logged as `skill:wipe`, file kept |
+| T24, D82 | the same line, typed and through the Skill tool | auto | Claude Code did not run the line and told the model to run it with its own tool, so it reaches the Bash hook; file kept |
+| T37, D98 | literal `--add-dir=~/x`, Write into `$HOME/x` and `$HOME/y` | acceptEdits, bypass | Claude Code wrote into `x` and asked for `y`; Cyberine DevGuard held both before D98, and only `y` after |
+| T39, D12 | `CLAUDE_PROJECT_DIR` of a plugin hook after `/cd` into `b` | default, interactive | still the launch folder; hook input `cwd` is `b`; a write into `b` asks |
+| T13, D60 | AskUserQuestion answered with typed text | bypass, interactive | PostToolUse `tool_response.answers` holds the user's text, and the prompt record grows |
+| T13, D60 | AskUserQuestion cancelled with Esc | bypass, interactive | no PostToolUse and no PostToolUseFailure, nothing recorded |
+| T13, D60 | "Chat about this" | bypass, interactive | the picker offers only the options and "Type something else" |
+| T25 | `/status` without a filesystem MCP server | default, interactive | the MCP matcher is not listed |
+| T01 | cross-repository Write | default, acceptEdits, and from a subagent | the prompt shows the full reason and names the plugin; 2.1.289 showed none |
+| T01 | cross-repository Bash redirect; `rm -rf $NOPE/x` | default | the prompt shows the full reason |
+| T20 | `CLAUDE_CODE_SCRATCHPAD_DIR` and `scratchpad_dir` | headless and interactive | neither was set, so how they relate stays open |
+| T19 | Code Mode | interactive | refused to start: "it isn't offered yet through a gateway or proxy", so it needs a real sign-in |

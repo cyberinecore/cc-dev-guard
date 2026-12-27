@@ -125,11 +125,12 @@ function judge(raw, { input, env, config, git, readDirs, readScope, cwd, session
     why = "other-worktree";
   }
 
-  const allowance = matchAllowance(r.resolved, { env, input, config, sessionRoot: s.root, git });
+  const filter = privacyFilter({ env, sessionRoot: s.root, targets: [target, r.resolved], platform: deps.platform });
+  const allowance = matchAllowance(r.resolved, { env, input, config, sessionRoot: s.root, git }, filter.resolve);
   if (allowance) return pass(`allowance:${allowance}`);
 
   const sessionTop = git.toplevel(s.root);
-  const hubBy = why !== "cross-repo" || !sessionTop ? "" : (config.hubRepos || []).some((h) => resolveDir(h) === sessionTop) ? "hub-submodule" : localHubGrant(sessionTop, git) ? "hub-submodule-local" : "";
+  const hubBy = why !== "cross-repo" || !sessionTop ? "" : (config.hubRepos || []).some((h) => filter.resolve(h) === sessionTop) ? "hub-submodule" : localHubGrant(sessionTop, git) ? "hub-submodule-local" : "";
   if (hubBy) {
     const targetTop = git.toplevel(r.dir);
     const rel = targetTop ? relative(sessionTop, targetTop) : "";
