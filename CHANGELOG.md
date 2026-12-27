@@ -4,6 +4,11 @@ All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-27
+
+- Fix: live_guard no longer counts a shell redirect as an argument. `crontab -l 2>/dev/null` passes like `crontab -l`, and `pkill -f <name> > file` asks instead of being denied as a match for everything (D101).
+- Security: a redirect after the command no longer hides a `cp` onto `/etc/hosts` or an `rsync --delete` to a remote from live_guard (D101).
+
 ## [0.26.0] - 2026-12-27
 
 - Security: danger_guard follows a file list from `find` or `fd` to the `rm` that uses it, through groups, variables, arrays, list files, `xargs`, `parallel` and `fd --exec`, and gives it the verdict of `find -delete` (D100).

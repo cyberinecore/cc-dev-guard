@@ -172,6 +172,18 @@ function resolveWord(t, vars) {
 }
 
 const words = (args) => args.map((t) => t.w);
+const reRedirect = /^(?:\d*|&)(?:<<<|<<-?|<>|>>|>\||>&|<&|<|>)(?!\()/;
+
+function withoutRedirects(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const op = args[i].bare ? reRedirect.exec(args[i].w) : null;
+    if (!op) out.push(args[i]);
+    else if (op[0] === args[i].w) i++;
+  }
+  return out;
+}
+
 const ask = (key, reason, extra = {}) => ({ level: "ask", key, reason, ...extra });
 const deny = (key, reason) => ({ level: "deny", key, reason });
 
@@ -224,7 +236,7 @@ function dockerMass(a, sub, viaXargs) {
 
 function judge({ bin, args, viaXargs }, sub, vars, ctx, depth) {
   const push = (f) => f && ctx.findings.push(f);
-  const a = words(args);
+  let a = words(args);
   if (SHELLS.has(bin)) {
     const ci = a.findIndex((w) => /^-[a-z]*c[a-z]*$/.test(w));
     if (ci >= 0 && ci + 1 < a.length) scan(a[ci + 1], ctx, depth + 1);
@@ -232,6 +244,7 @@ function judge({ bin, args, viaXargs }, sub, vars, ctx, depth) {
   }
   if (bin === "eval") return scan(a.join(" "), ctx, depth + 1);
   if (bin === "ssh") return sshInner(a, ctx, depth);
+  a = words(withoutRedirects(args));
   if (viaXargs && (bin === "kill" || bin === "pkill" || bin === "killall")) {
     return push(ask(`xargs-${bin}`, `\`${bin}\` through \`xargs\` stops whatever process ids arrive on stdin (often \`lsof -ti\` or \`pgrep\` output), which can include another project's process or one the user started.`));
   }
@@ -297,7 +310,7 @@ function judge({ bin, args, viaXargs }, sub, vars, ctx, depth) {
       if (a.some((w) => ["add", "delete", "change", "flush"].includes(w))) push(ask("route", "`route` changes the machine's routing table."));
       return;
     case "crontab":
-      return push(crontab(a));
+      return push(crontab(a) || fileShapes(bin, a, sub));
     case "brew":
       if (a[0] === "services" && ["start", "stop", "restart", "run", "kill", "cleanup"].includes(a[1])) push(ask("brew-services", `\`brew services ${a[1]}\` starts or stops a background service through launchd, which outlives this session.`));
       return;
@@ -644,14 +657,5 @@ export function liveFileReason(path, home = "") {
 }
 
 function readOnlySfltool(args) {
-  const plain = [];
-  for (let i = 0; i < args.length; i++) {
-    const w = args[i];
-    if (/^(\d*|&)>>?/.test(w) || /^\d*</.test(w)) {
-      if (/^(\d*|&)>>?$/.test(w) || /^\d*<$/.test(w)) i++;
-      continue;
-    }
-    plain.push(w);
-  }
-  return plain.length > 0 && plain.every((w) => w === "dumpbtm" || w === "-h" || w === "--help");
+  return args.length > 0 && args.every((w) => w === "dumpbtm" || w === "-h" || w === "--help");
 }
