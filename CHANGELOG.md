@@ -4,6 +4,8 @@ All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-27
+
 - Security: danger_guard follows a file list from `find` or `fd` to the `rm` that uses it, through groups, variables, arrays, list files, `xargs`, `parallel` and `fd --exec`, and gives it the verdict of `find -delete` (D100).
 - Fix: `--add-dir=~/x` and `--add-dir '~/x'` count as the home folder, as in Claude Code (D98).
 - Fix: on macOS `extra_allowed_dirs`, `hub_repos` and the memory folder options no longer touch Desktop, Documents and similar folders on a write elsewhere (D99).
