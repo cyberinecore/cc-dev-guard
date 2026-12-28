@@ -4,6 +4,11 @@ All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-28
+
+- Fix: a plain `git worktree remove` no longer counts an ignored file as lost when the main checkout holds an identical file at the same path, for example rules a tool generates in every checkout (D102).
+- Change: the stop message says that only the label of a picked `AskUserQuestion` option counts, not the question text.
+
 ## [0.26.1] - 2026-12-27
 
 - Fix: live_guard no longer counts a shell redirect as an argument. `crontab -l 2>/dev/null` passes like `crontab -l`, and `pkill -f <name> > file` asks instead of being denied as a match for everything (D101).

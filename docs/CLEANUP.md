@@ -4,7 +4,7 @@ What a session can remove after a run (worktrees, dev stacks, scratch, processes
 
 ## Passes as-is
 
-- `git worktree remove .claude/worktrees/<name>` without --force, then `git worktree prune`. It stops only when ignored files outside the built-in list (node_modules, dist, build, .next, .vite, target, tmp...) would be lost; the stop then names folders to declare.
+- `git worktree remove .claude/worktrees/<name>` without --force, then `git worktree prune`. It stops only when ignored files outside the built-in list (node_modules, dist, build, .next, .vite, target, tmp...) would be lost, and a file identical to the one at the same path in the main checkout does not count; the stop then names folders to declare.
 - `git branch -d <b>`. `git branch -D <b>` asks only when the branch holds commits no remote has.
 - `docker compose [--profile x] down [--remove-orphans]` and `docker compose stop <svc>`, without -v. `docker stop|kill|rm|restart $(docker ps -q)` without `--filter`, or through `xargs`, is denied under bypassPermissions (asked otherwise): add `--filter label=<label>` or name the containers.
 - `kill <pid> <pid>` with literal numbers, from any session. The guard cannot check who started a PID, so a later session can stop a stack an earlier one left: have the starter write PID, port and start command to a file under the repo's gitignored .local/, read it back, check `ps -o command= -p <pid>` still matches (PIDs get reused), then kill the literal PIDs.

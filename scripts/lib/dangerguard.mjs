@@ -1,5 +1,5 @@
 import { listDeletes } from "./listdelete.mjs";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { realPathOr } from "./paths.mjs";
 
 export const DEFAULT_PROTECTED_BRANCHES = ["main", "master", "production", "prod", "development", "develop", "dev", "release", "staging"];
@@ -744,7 +744,37 @@ export function isDeclaredOutput(dir, { git, regenerablePaths }) {
   }
 }
 
-function worktreeEntryLoss(entry, base, mainRoot, { git, regenerablePaths }) {
+const COMPARE_BYTES_LIMIT = 64 * 1024 * 1024;
+const COMPARE_FILES_LIMIT = 5000;
+
+function mainCopyCheck(worktree, mainRoot, linkedRoots) {
+  let bytes = 0;
+  let files = 0;
+  const main = pathKey(mainRoot);
+  const linked = linkedRoots.map(pathKey);
+  return (rel) => {
+    try {
+      if (rel.endsWith("/") || ++files > COMPARE_FILES_LIMIT) return false;
+      const mine = joinPosix(slashed(worktree), rel);
+      const other = joinPosix(slashed(mainRoot), rel);
+      const parent = pathKey(dirNamePosix(other));
+      const unlinked = joinPosix(main, dirNamePosix(rel));
+      if (parent !== (process.platform === "win32" ? unlinked.toLowerCase() : unlinked)) return false;
+      if (linked.some((r) => parent === r || parent.startsWith(r + "/"))) return false;
+      const a = lstatSync(mine);
+      const b = lstatSync(other);
+      if (a.isSymbolicLink() && b.isSymbolicLink()) return readlinkSync(mine) === readlinkSync(other);
+      if (!a.isFile() || !b.isFile() || a.size !== b.size) return false;
+      bytes += a.size;
+      return bytes <= COMPARE_BYTES_LIMIT && readFileSync(mine).equals(readFileSync(other));
+    } catch {
+      return false;
+    }
+  };
+}
+
+function worktreeEntryLoss(entry, base, mainRoot, linkedRoots, { git, regenerablePaths }) {
+  const inMain = mainCopyCheck(entry.path, mainRoot, linkedRoots);
   const lost = [];
   const ignored = git.ignoredPaths(entry.path);
   if (!ignored) return { failed: "`git ls-files --ignored` failed" };
@@ -771,7 +801,7 @@ function worktreeEntryLoss(entry, base, mainRoot, { git, regenerablePaths }) {
   for (const x of ignored) {
     if (regenerable(x)) continue;
     if (!x.endsWith("/")) {
-      if (!declared(x)) {
+      if (!declared(x) && !inMain(x)) {
         kept.push(x);
         folders.push(ruleFolder(x));
       }
@@ -779,7 +809,7 @@ function worktreeEntryLoss(entry, base, mainRoot, { git, regenerablePaths }) {
     }
     const inner = git.ignoredPaths(entry.path, x);
     if (!inner) return { failed: "`git ls-files --ignored` failed" };
-    const rest = inner.filter((y) => !regenerable(y) && !(declared(y) && !y.endsWith("/")));
+    const rest = inner.filter((y) => !regenerable(y) && !(declared(y) && !y.endsWith("/")) && !inMain(y));
     const left = [...new Set(rest.map((y) => {
       const segs = y.slice(x.length).split("/");
       return segs.length > 1 ? `${x}${segs[0]}/` : y;
@@ -867,7 +897,7 @@ function worktreeLoss(p, g, { git, home, cwd, regenerablePaths = [], named = nul
   const mainRoot = list[0].path;
   const lossy = [];
   for (const entry of targets) {
-    const r = worktreeEntryLoss(entry, base, mainRoot, { git, regenerablePaths });
+    const r = worktreeEntryLoss(entry, base, mainRoot, list.slice(1).map((e) => e.path), { git, regenerablePaths });
     if (r.failed) return probeFailed(what, r.failed);
     if (r.lost.length) lossy.push({ entry, ...r });
   }
@@ -875,12 +905,12 @@ function worktreeLoss(p, g, { git, home, cwd, regenerablePaths = [], named = nul
   if (named && lossy.every((l) => named(consentNames(l.entry, mainRoot)))) return "";
   const first = lossy[0];
   const declare = declareHint(lossy, mainRoot);
-  const consent = named ? ` Under bypassPermissions the removal also passes once the user names the worktree in their prompt, or picks an AskUserQuestion option whose label names it (\`${consentLabel(first.entry, mainRoot)}\`).` : "";
+  const consent = named ? ` Under bypassPermissions the removal also passes once the user names the worktree in their prompt, or picks an AskUserQuestion option whose label names it (\`${consentLabel(first.entry, mainRoot)}\`); the question text and option descriptions do not count.` : "";
   if (vague) {
     const more = lossy.length > 1 ? ` (and ${lossy.length - 1} more worktree${lossy.length === 2 ? "" : "s"} under that path hold work)` : "";
     return `${what}: the path is built from a variable, substitution or glob, and of the worktrees it can name, \`${first.entry.path}\` holds ${first.lost.join(" and ")}${more}. Write each path literally so only the worktree you name is checked, or move those files out first.${declare}${consent}`;
   }
-  return `${what} deletes ${first.lost.join(" and ")}. Move those files out or delete them once the user says they may go (a copy is not enough: the check looks at what is still in the worktree; regenerable folders such as tmp/, dist/ and node_modules/ do not count), and \`git -C ${first.entry.path} branch <name>\` keeps the commits; or approve only if they may go.${declare}${consent}`;
+  return `${what} deletes ${first.lost.join(" and ")}. Move those files out or delete them once the user says they may go (a copy elsewhere is not enough: the check looks at what is still in the worktree; a file identical to the one at the same path in the main checkout and regenerable folders such as tmp/, dist/ and node_modules/ do not count), and \`git -C ${first.entry.path} branch <name>\` keeps the commits; or approve only if they may go.${declare}${consent}`;
 }
 
 function branchDeleteAsk(g, opts) {
