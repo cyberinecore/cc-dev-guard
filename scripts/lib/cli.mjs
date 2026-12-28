@@ -19,6 +19,7 @@ import { liveCheck, liveFileReason } from "./liveguard.mjs";
 import { countLaunches, liveStateDir, loadLiveState, RELAUNCH_WINDOW_MS, saveLiveState } from "./livestate.mjs";
 import { mcpWriteTargets } from "./mcpfs.mjs";
 import { nativeDrive, posixDrive, powershellAllowed, readPowerShell, rewordForPowerShell } from "./powershell.mjs";
+import { withVersionNote } from "./newer.mjs";
 import { GUARDED_FILE_WHYS, HELD_OPENING, render, renderAcceptProgram, renderDanger, renderDangerAsk, renderError, renderLive, renderReparse, renderWorktree } from "./output.mjs";
 import { findAcceptProgram } from "./programguard.mjs";
 import { reparsedRmReason } from "./reparse.mjs";
@@ -554,7 +555,7 @@ export async function main(argv, { env = namedEnv(process.env), stdout = process
       try {
         raw = readFileSync(0, "utf8");
       } catch {}
-      const out = runHook({ raw, env });
+      const out = withVersionNote(runHook({ raw, env }));
       if (out) stdout.write(JSON.stringify(out) + "\n");
       return 0;
     }
@@ -563,7 +564,7 @@ export async function main(argv, { env = namedEnv(process.env), stdout = process
       try {
         raw = readFileSync(0, "utf8");
       } catch {}
-      const out = runSkillShellHook({ raw, env });
+      const out = withVersionNote(runSkillShellHook({ raw, env }));
       if (out) stdout.write(JSON.stringify(out) + "\n");
       return 0;
     }

@@ -4,6 +4,10 @@ All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-
 
 ## [Unreleased]
 
+## [0.26.3] - 2026-12-28
+
+- Change: when a session runs an older copy than the installed one, a stop message says so and names `/reload-plugins`, so a fixed false stop is not reported again (D103).
+
 ## [0.26.2] - 2026-12-28
 
 - Fix: a plain `git worktree remove` no longer counts an ignored file as lost when the main checkout holds an identical file at the same path, for example rules a tool generates in every checkout (D102).

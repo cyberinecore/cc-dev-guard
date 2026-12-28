@@ -19,6 +19,7 @@ Guidance for Claude Code working in this repository.
 - `scripts/lib/dangerguard.mjs` (data-destroying Bash commands, denied in every mode, D34; a port of the Go `bash-guard`, cases in `tests/fixtures/bashguard-cases.mjs` at tag `cyberine-devguard--v0.13.1`), `scripts/lib/cachedir.mjs` (the `CACHEDIR.TAG` probe danger_guard uses to let a tagged cache directory be deleted, D41).
 - `scripts/lib/listdelete.mjs` (follows a `find` or `fd` file list to the `rm` that uses it, D100).
 - `scripts/lib/reparse.mjs` (rm text in a quoted string that Claude Code parses again because the command has a group or `bash -c`; denied in every mode with a write-it-to-a-file hint, D88).
+- `scripts/lib/newer.mjs` (adds the installed newer version to a stop message of an older running copy, D103).
 - `scripts/lib/powershell.mjs` (small PowerShell reader: writes the Bash command each clear case equals for the existing checks, plus write targets, D92).
 - `scripts/lib/prompts.mjs` (hashed words of the latest user prompt under bypassPermissions, matched against a settings-file write, D54).
 - `scripts/lib/bashguard.mjs` (Bash parsing: `git worktree add` D25, obvious write shapes D28), `scripts/lib/mcpfs.mjs` (filesystem MCP schemas, D29), `scripts/lib/worktrees.mjs` (the report-only `worktrees` command, D27), `scripts/lib/denials.mjs` (log pruning and the report-only `denials` command, D77).
