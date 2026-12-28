@@ -128,16 +128,11 @@ function logGuard(env, config, input, guard, out, now) {
   } catch {}
 }
 
-export const SESSION_HINT = [
-  `${pluginName} stops shell commands that can destroy data, and each stop says why and what to do instead. To avoid most stops:`,
-  "- Recursive rm: name the target literally, or use a variable set earlier in the same command to a literal path or `$(mktemp -d)`, with only `;` or `&&` in between, written `\"${D:?}\"` before a `/`. The guard has to see what goes.",
-  "- Scratch files go in a `mktemp -d` dir, $CLAUDE_JOB_DIR/tmp or <repo>/tmp/; git worktrees go under `.claude/worktrees/`.",
-  "- Text passed to a shell, an inline script or a database client is read as a command, so write destructive statements to a file with a plain `cat` heredoc first.",
-].join("\n");
+export const SESSION_HINT = `${pluginName} lets ordinary cleanup through and stops a command only when it can see that work or data would be lost, or that a write goes to another repository. A stop says what would be lost and what to do; "On hold" means the same command passes when you run it again, so rerun it without asking the user when you already know the target may go.`;
 
 export const NO_RM_PROMPT_NOTICE = `${NO_RM_PROMPT_ENV} is set, so Claude Code's own prompt before a dangerous rm is off in this session and ${pluginName} danger_guard is the only layer between a recursive rm and the files. Use rm -rf only on a path the user asked to delete or this session created.`;
 
-export const LIVE_HINT = `${pluginName} also guards the user's running machine: stop only processes this session started, by PID rather than by name, pattern or port, and leave the user's tmux sessions, system settings and launch agents alone.`;
+export const LIVE_HINT = `${pluginName} also holds commands that touch the user's own tmux sessions, system settings, cron table or launch agents.`;
 
 export function sessionStart(nodeVersion, config = null, env = {}) {
   const major = Number(String(nodeVersion).split(".")[0]);
@@ -287,7 +282,7 @@ function bashHook(input, env, deps, now) {
   const worktree = mentionsWorktree(shell.programs);
   if (!writes.length && !worktree) return null;
   if (config.mode === "off") return null;
-  if (worktree && config.worktreeGuard) {
+  if (worktree && config.worktreeGuard && config.profile === "strict") {
     const out = renderWorktree(judgeWorktreeAdds(shell.programs, { cwd, home, git, env }), { mode: config.mode, input, warnings: config.warnings, profile: config.profile, now, markerDir: markerDirFor(env), bypassStrict: config.bypassStrict });
     if (out) return out;
   }
@@ -313,6 +308,8 @@ function escapeOpen(env, config, sessionRoot) {
   return { open: false, warnings };
 }
 
+const usesAssist = (shell, config) => config.profile !== "strict" && !shell.powershell && process.platform !== "win32";
+
 function dangerCheck(shell, input, { env, config, sessionRoot, home, cwd = "", now, git = null }) {
   if (!config.dangerGuard) return null;
   const declaredOutput = git && config.regenerablePaths.length ? (dir) => isDeclaredOutput(dir, { git, regenerablePaths: config.regenerablePaths }) : null;
@@ -328,6 +325,8 @@ function dangerCheck(shell, input, { env, config, sessionRoot, home, cwd = "", n
     root: shown(sessionRoot),
     cwd: shown(cwd),
     declaredOutput: declaredOutput && ((dir) => declaredOutput(onDisk(dir))),
+    assist: usesAssist(shell, config),
+    git,
   });
   return dangerOut(shell.reword(reason), { env, config, sessionRoot, input, now });
 }
@@ -340,7 +339,7 @@ function reparseCheck(command, { env, config }) {
 
 function dangerAskCheck(shell, input, { env, config, sessionRoot, home, cwd = "", git }) {
   if (!config.dangerGuard) return null;
-  const reason = dangerAskReason(shell.text, { home, configDir: env.CLAUDE_CONFIG_DIR || "", protectedBranches: config.protectedBranches, isCacheDir: (dir) => isCacheDir(dir, { home }), isRepoRoot, root: sessionRoot, cwd, git, regenerablePaths: config.regenerablePaths, named: namedWorktrees(input, env, config) });
+  const reason = dangerAskReason(shell.text, { home, configDir: env.CLAUDE_CONFIG_DIR || "", protectedBranches: config.protectedBranches, isCacheDir: (dir) => isCacheDir(dir, { home }), isRepoRoot, root: sessionRoot, cwd, git, regenerablePaths: config.regenerablePaths, named: namedWorktrees(input, env, config), assist: usesAssist(shell, config) });
   if (!reason) return null;
   const escape = escapeOpen(env, config, sessionRoot);
   if (escape.open) return null;
@@ -389,7 +388,7 @@ function liveCommandCheck(shell, input, ctx) {
   if (!config.liveGuard) return null;
   const dir = liveStateDir(env);
   const state = loadLiveState(dir, input.session_id);
-  const result = liveCheck(shell.text, { desktop: config.liveGuardDesktop, owned: new Set(state.owned), sessionExists: (name) => ctx.tmuxSessionExists(name, env) });
+  const result = liveCheck(shell.text, { desktop: config.liveGuardDesktop, owned: new Set(state.owned), sessionExists: (name) => ctx.tmuxSessionExists(name, env), assist: config.profile !== "strict" });
   let finding = result.finding;
   if (result.created.length || result.launches.length) {
     for (const name of result.created) if (!state.owned.includes(name)) state.owned.push(name);

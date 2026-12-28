@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin.json",
   "name": "cyberine-devguard",
   "displayName": "Cyberine DevGuard",
-  "version": "0.26.3",
-  "description": "Keeps a Claude Code session inside its own repository: a zero-dependency PreToolUse hook that asks before Write, Edit, NotebookEdit, an obvious Bash write or a filesystem MCP write touches another git repository that the session was not given, before a Bash git worktree add lands outside .claude/worktrees/, and denies data-destroying Bash commands (recursive rm outside temp and build folders, git reset --hard, force-push to a protected branch, terraform destroy, DROP TABLE and similar) in every permission mode, and asks before or denies commands that disrupt the user's running machine (pkill by name, tmux sessions it did not create, system settings, launch agents, repeated app relaunches), plus status, explain and worktree report skills.",
+  "version": "0.27.0",
+  "description": "Keeps a Claude Code session inside its own repository: a zero-dependency PreToolUse hook that asks before Write, Edit, NotebookEdit, an obvious Bash write or a filesystem MCP write touches another git repository that the session was not given, denies Bash commands that would visibly lose work or data (uncommitted changes, whole repositories, home folders, databases, a force-push to a protected branch) in every permission mode while ordinary cleanup passes, and denies or holds commands that disrupt the user's running machine (pkill node, tmux sessions it did not create, system settings, launch agents, repeated app relaunches), plus status, explain and worktree report skills.",
   "author": {
     "name": "Nia D Pham",
     "email": "xinchao@nghia-pham.com"
@@ -27,7 +27,7 @@
     "profile": {
       "type": "string",
       "title": "Profile",
-      "description": "assist (default) or strict. assist: a command the guard cannot prove destroys data (a recursive rm of a variable or of a specific absolute path, a delete it could not check, a match inside a heredoc fed to an interpreter) asks in default mode, is left to Claude Code's auto-mode classifier in auto mode, and is denied once under bypassPermissions (the same command retried within 10 minutes passes); in auto mode a write to another repository and a live_guard ask are also left to the classifier. Proven data loss (git reset --hard, DROP TABLE, docker volume prune, unpushed commits, uncommitted files in a worktree) is denied in every mode either way. strict: the behaviour of 0.15.0 and earlier, every danger_guard match denied in every mode. A repository file may set strict, never assist.",
+      "description": "assist (default) or strict. assist: a Bash command is stopped only when the guard can see what would be lost. Visible loss (uncommitted work, a repository, a home folder, .env or .local, a database, a force-push to a protected branch) is denied in every mode. Old data the guard cannot judge asks in default mode, is left to Claude Code's auto-mode classifier in auto mode, and is denied once under bypassPermissions (the same command run again within 10 minutes passes). Everything else passes, an unresolved variable included. strict: every match of the pattern lists in the README is denied or asked about, whether or not anything would be lost. A repository file may set strict, never assist.",
       "default": "assist"
     },
     "mode": {
@@ -90,7 +90,7 @@
     "worktree_guard": {
       "type": "boolean",
       "title": "Guard git worktree add",
-      "description": "Ask before a Bash command runs git worktree add for a path outside the repository's .claude/worktrees/ (for example a /tmp folder). Best effort: it reads the command text, so a script or a variable can hide the path.",
+      "description": "Under profile strict, ask before a Bash command runs git worktree add for a path outside the repository's .claude/worktrees/ (for example a /tmp folder). The default profile lets it through. Best effort: it reads the command text, so a script or a variable can hide the path.",
       "default": true
     },
     "isolate_worktrees": {
@@ -108,19 +108,19 @@
     "danger_guard": {
       "type": "boolean",
       "title": "Deny data-destroying Bash commands",
-      "description": "Deny Bash commands that destroy data or rewrite shared history (under profile assist, a match the guard cannot prove asks instead, see profile): recursive rm outside temp, worktree and build folders, git reset --hard, git checkout -- ., git restore ., git clean -f, a force-push to a protected branch or with no branch named, terraform destroy, kubectl delete of a namespace, volume or --all, docker system prune, docker volume rm/prune, docker compose down -v, DROP DATABASE/SCHEMA/TABLE and TRUNCATE. Also inside ssh, bash -c and other wrappers. Start a session with CY_ALLOW_DANGER=1 to lift it for that session.",
+      "description": "Stop Bash commands that destroy data or rewrite shared history. Under profile assist, only when the loss is visible on disk or in git: uncommitted work, whole repositories, home and system folders, .env and .local, databases, volumes, protected branches. Under profile strict, by pattern: recursive rm outside temp, worktree and build folders, git reset --hard, git clean -f, docker system prune and similar. Also inside ssh, bash -c and other wrappers. Start a session with CY_ALLOW_DANGER=1 to lift it for that session.",
       "default": true
     },
     "session_hint": {
       "type": "boolean",
       "title": "Explain danger_guard at session start",
-      "description": "At session start, give Claude a short note on how to avoid a danger_guard denial: a recursive rm names its target literally, and text handed to an interpreter or database client is scanned like a command. Nothing is added while this or danger_guard is off.",
+      "description": "At session start, give Claude a short note on what the guards stop and what \"On hold\" means. Nothing is added while this or both guards are off.",
       "default": true
     },
     "live_guard": {
       "type": "boolean",
       "title": "Guard the user's running machine",
-      "description": "Deny, in every permission mode, Bash commands that stop processes far beyond this session (pkill or killall of a common name such as node or cat, kill -1, killall Dock or Finder, shutdown and reboot), and ask before kills by name, pattern or port, tmux commands on sessions this session did not create, macOS system settings (defaults write to com.apple or the global domain, networksetup, pmset, /etc/hosts), launchd and cron jobs, adb and devicectl changes to a physical device, and rsync --delete to a remote. Under bypassPermissions an ask is denied once and a retry within 10 minutes passes. CY_ALLOW_DANGER=1 lifts it.",
+      "description": "Deny, in every permission mode, Bash commands that stop processes far beyond this session (pkill or killall of a common name such as node or cat, kill -1, killall Dock or Finder, shutdown and reboot), and ask before tmux commands on sessions this session did not create, macOS system settings (defaults write to com.apple or the global domain, networksetup, pmset, /etc/hosts), launchd and cron jobs, adb and devicectl changes to a physical device, and rsync --delete to a remote. Under profile strict also before kills by any name, pattern or port, app quits and service restarts. Under bypassPermissions an ask is denied once and a retry within 10 minutes passes. CY_ALLOW_DANGER=1 lifts it.",
       "default": true
     },
     "live_guard_desktop": {

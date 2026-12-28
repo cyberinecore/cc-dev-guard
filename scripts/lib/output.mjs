@@ -228,7 +228,10 @@ export function render(v, { mode, input, now = Date.now(), markerDir, warnings =
   }
 }
 
+const SAVES_FIRST = /(?:Commit (?:them|it) .*|Run )`git (?:-C \S+ )?stash|Move them out first/;
+
 export function dangerDenyReason(reason, escapeName) {
+  if (SAVES_FIRST.test(reason)) return `${pluginName}: ${withoutApprove(reason)} ${pluginName} denies this in every permission mode while that work is there. Once it is saved the command passes, with no need to ask the user; if it should be thrown away instead, that is the user's call.`;
   return `${pluginName}: ${withoutApprove(reason)} ${pluginName} denies this in every permission mode. Hand the exact command to the user as ${literalHandoff}, or the user starts the session with ${escapeName}=1.`;
 }
 
@@ -237,7 +240,7 @@ function renderUncertain(reason, { input, escapeName, warnings, now, markerDir, 
   if (!isBypass(input)) return decision("ask", withWarnings(`${pluginName}: ${reason} ${pluginName} could not prove this loses data, so it asks instead of denying. Approve only if you expected it.`, warnings));
   if (bypassStrict) return decision("deny", withWarnings(dangerDenyReason(reason, escapeName), warnings));
   if (!firstTry(`danger\u0000${key}`, { input, now, markerDir })) return null;
-  return decision("deny", withWarnings(`${HELD_OPENING} ${pluginName}: ${withoutApprove(reason)} ${pluginName} could not prove this loses data. Check the target first (print the variable, or write the literal path); retry the same command only if it is what you meant. (${pluginName} deny-once under bypassPermissions: the same command retried within ${retryMinutes} minutes passes; the bypass_strict option or profile strict keeps it denied.)`, warnings));
+  return decision("deny", withWarnings(`${HELD_OPENING} ${pluginName}: ${withoutApprove(reason)} ${pluginName} holds this once. If you know the target may go (this session made it, or you checked it), run the same command again; there is no need to ask the user. Otherwise look at it first. (${pluginName} deny-once under bypassPermissions: the same command retried within ${retryMinutes} minutes passes; the bypass_strict option or profile strict keeps it denied.)`, warnings));
 }
 
 function uncertainKey(input) {
@@ -301,7 +304,7 @@ export function renderLive(f, { input, now = Date.now(), markerDir, warnings = [
   if (input?.permission_mode === "bypassPermissions") {
     if (f.hard || bypassStrict) return decision("deny", withWarnings(`${pluginName}: ${withoutApprove(f.reason)} This session runs with bypassPermissions, where no prompt reaches the user, so live_guard denies it. Report the command to the user instead of running it another way.`, warnings));
     if (!firstTry(`live\u0000${f.key}`, { input, now, markerDir })) return null;
-    return decision("deny", withWarnings(`${HELD_OPENING} ${pluginName}: ${withoutApprove(f.reason)} Retry once only if the user asked for this command this turn or a standing instruction from the user names this action; otherwise report it to the user instead. (${pluginName} live_guard deny-once under bypassPermissions: a retry within ${retryMinutes} minutes passes.)`, warnings));
+    return decision("deny", withWarnings(`${HELD_OPENING} ${pluginName}: ${withoutApprove(f.reason)} Run the same command again if the user asked for it, a standing instruction covers it, or it only touches something this session made; otherwise report it to the user instead. (${pluginName} live_guard deny-once under bypassPermissions: a retry within ${retryMinutes} minutes passes.)`, warnings));
   }
   return decision("ask", withWarnings(`${pluginName}: ${f.reason} It changes the user's running machine outside this session's own work. Approve only if you asked for it.`, warnings));
 }

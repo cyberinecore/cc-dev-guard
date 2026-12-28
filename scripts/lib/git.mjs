@@ -20,10 +20,10 @@ function gitEnv() {
 
 export function makeGit(onGit) {
   const env = gitEnv();
-  const run = (dir, args, timeout = 5000) => {
+  const run = (dir, args, timeout = 5000, extra = {}) => {
     onGit?.(args);
     try {
-      return { ok: true, out: execFileSync("git", [...SAFE_CONFIG, "-C", dir, ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout, windowsHide: true }) };
+      return { ok: true, out: execFileSync("git", [...SAFE_CONFIG, "-C", dir, ...args], { env: { ...env, ...extra }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout, windowsHide: true }) };
     } catch (e) {
       return { ok: false, status: typeof e.status === "number" ? e.status : null, out: "" };
     }
@@ -110,6 +110,23 @@ export function makeGit(onGit) {
       const args = under ? ["ls-files", "--others", "--ignored", "--exclude-standard", "--", under] : ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory"];
       const r = run(dir, args);
       return r.ok ? r.out.split("\n").filter(Boolean) : null;
+    },
+    dirtyFiles(dir, untracked = false, under = "") {
+      const r = run(dir, ["status", "--porcelain", "-z", untracked ? "--untracked-files=normal" : "--untracked-files=no", ...(under ? ["--", under] : [])]);
+      if (!r.ok) return null;
+      const out = [];
+      const parts = r.out.split("\0");
+      for (let i = 0; i < parts.length; i++) {
+        if (!parts[i]) continue;
+        out.push(parts[i].slice(3));
+        if (/^[RC]|^.[RC]/.test(parts[i])) i++;
+      }
+      return out;
+    },
+    cleanPreview(dir, args) {
+      const kept = args.filter((a) => a !== "--quiet").map((a) => (/^-[a-zA-Z]+$/.test(a) ? a.replace(/q/g, "") : a)).filter((a) => a !== "-");
+      const r = run(dir, ["-c", "core.quotePath=false", "clean", "-n", ...kept], 5000, { LC_ALL: "C", LANGUAGE: "" });
+      return r.ok ? r.out.split("\n").flatMap((l) => (/^Would remove (.*)$/.exec(l) || []).slice(1)) : null;
     },
     countRevs(dir, args) {
       const r = run(dir, ["rev-list", "--count", ...args]);

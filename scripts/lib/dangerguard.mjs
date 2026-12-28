@@ -1,3 +1,4 @@
+import { HOLD_NOTE, isHold, isRemoteCommand, judgeDelete, judgeDiscard } from "./assist.mjs";
 import { listDeletes } from "./listdelete.mjs";
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { realPathOr } from "./paths.mjs";
@@ -17,7 +18,7 @@ const reSQLTruncateEnd = new RegExp(String.raw`\btruncate\s+(?:only\s+)?${sqlIde
 const reHeredoc = /(?<!<)<<(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g;
 const reBareMktemp = /(["']?)\$\(mktemp(?:\s+[-\w./]+)*\s*\)\1(?=\s|$)/g;
 const reTerraformDestroy = /\bterraform\s+(?:[-\w]+\s+)*?destroy\b/;
-const reKubectlDelete = /\bkubectl\s+(?:[-\w]+\s+)*?delete\s+(?:[-\w]+\s+)*?(namespace|ns|pv|pvc|statefulsets?|sts|--all|-A)\b/;
+const reKubectlDelete = /\bkubectl\s+(?:[-\w]+\s+)*?delete\s+(?:[-\w]+\s+)*?(namespaces?|ns|pvs?|pvcs?|persistentvolumes?|persistentvolumeclaims?|statefulsets?|sts|--all|-A)\b/;
 const reDockerPrune = /\bdocker\s+(system\s+prune|volume\s+(rm|prune))\b/;
 const reComposeDownV = /\bdocker\s+compose\b[^\n;&|]*\bdown\b[^\n;&|]*(\s-v\b|\s--volumes\b)/;
 const reGitResetHard = /\bgit\s+(?:-C\s+\S+\s+)?reset\s+(?:[-\w]+\s+)*?--hard\b/;
@@ -558,16 +559,100 @@ export function stripCommentLines(cmd) {
     .join("\n");
 }
 
-export function dangerReason(command, { home = "", configDir = "", protectedBranches = DEFAULT_PROTECTED_BRANCHES, awsS3 = true, isCacheDir = null, isRepoRoot = null, root = "", cwd = "", declaredOutput = null } = {}) {
+export function dangerReason(command, { home = "", configDir = "", protectedBranches = DEFAULT_PROTECTED_BRANCHES, awsS3 = true, isCacheDir = null, isRepoRoot = null, root = "", cwd = "", declaredOutput = null, assist = false, git = null } = {}) {
   if (typeof command !== "string" || command === "") return "";
-  const opts = { home: home.replace(/\/+$/, ""), configDir, protectedBranches: new Set(protectedBranches), awsS3, isCacheDir, isRepoRoot, root, cwd, declaredOutput };
-  return tagWriteShapeReason(command) || guardDepth(command, 0, opts);
+  const opts = { home: home.replace(/\/+$/, ""), configDir, protectedBranches: new Set(protectedBranches), awsS3, isCacheDir, isRepoRoot, root, cwd, declaredOutput, assist, git: assist ? memoized(git) : null, saved: null };
+  if (!assist) return tagWriteShapeReason(command) || guardDepth(command, 0, opts);
+  return tagWriteShapeReason(command) || guardDepth(command, 0, { ...opts, provenOnly: true }) || guardDepth(command, 0, opts);
 }
 
-export function dangerAskReason(command, { home = "", configDir = "", protectedBranches = DEFAULT_PROTECTED_BRANCHES, isCacheDir = null, isRepoRoot = null, root = "", cwd = "", git = null, regenerablePaths = [], named = null } = {}) {
+export function dangerAskReason(command, { home = "", configDir = "", protectedBranches = DEFAULT_PROTECTED_BRANCHES, isCacheDir = null, isRepoRoot = null, root = "", cwd = "", git = null, regenerablePaths = [], named = null, assist = false } = {}) {
   if (typeof command !== "string" || command === "") return "";
-  const opts = { home: home.replace(/\/+$/, ""), configDir, protectedBranches: new Set(protectedBranches), isCacheDir, isRepoRoot, root, cwd, git, regenerablePaths, named };
-  return guardDepth(command, 0, opts, subcommandAsk);
+  const opts = { assist, home: home.replace(/\/+$/, ""), configDir, protectedBranches: new Set(protectedBranches), isCacheDir, isRepoRoot, root, cwd, git: assist ? memoized(git) : git, regenerablePaths, named, saved: null, deadline: Date.now() + WORKTREE_BUDGET_MS };
+  return (assist && guardDepth(command, 0, { ...opts, provenOnly: true }, subcommandAsk)) || guardDepth(command, 0, opts, subcommandAsk);
+}
+
+const settle = (reason, opts) => (opts.provenOnly && isHold(reason) ? "" : reason);
+const RUNS_TEXT = new Set(["sh", "bash", "zsh", "dash", "ksh", "psql", "mysql", "mariadb", "sqlite3", "mongosh", "mongo", "redis-cli", "ssh", "docker", "docker-compose", "podman", "nerdctl", "kubectl", "clickhouse-client", "clickhouse", "wrangler"]);
+const runsText = (text) => commandTokens(text).some((t) => RUNS_TEXT.has(baseName(t)));
+const WORKTREE_BUDGET_MS = 4000;
+const LOOP_WORDS_MAX = 30;
+
+function memoized(git) {
+  if (!git) return git;
+  const seen = new Map();
+  return new Proxy(git, {
+    get(target, name) {
+      if (typeof target[name] !== "function") return target[name];
+      return (...args) => {
+        const key = JSON.stringify([name, args]);
+        if (!seen.has(key)) seen.set(key, target[name](...args));
+        return seen.get(key);
+      };
+    },
+  });
+}
+
+function stripTrailingComments(cmd) {
+  if (cmd.includes("<<")) return cmd;
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\" && quote !== "'") {
+      out += c + (cmd[++i] ?? "");
+      continue;
+    }
+    if (!quote && c === "#" && /(?:^|[\s;])$/.test(out)) {
+      while (i < cmd.length && cmd[i] !== "\n") i++;
+      out += cmd[i] ?? "";
+      continue;
+    }
+    if (quote ? c === quote : c === "'" || c === '"') quote = quote ? "" : c;
+    out += c;
+  }
+  return out;
+}
+
+function loopWords(segments) {
+  const out = new Map();
+  for (const { text } of segments) {
+    const m = /^\s*for\s+([A-Za-z_]\w*)\s+in\s+([^$`]+)$/.exec(text);
+    if (!m) continue;
+    const { words, ok } = shellWords(m[2]);
+    if (ok && words.length <= LOOP_WORDS_MAX) out.set(m[1], words.map((w) => w.value));
+  }
+  return out;
+}
+
+function loopVariants(text, loops) {
+  for (const [name, words] of loops) {
+    const re = new RegExp("\\$(?:\\{" + name + "(?::?\\?[^}]*)?\\}|" + name + "(?!\\w))", "g");
+    if (re.test(text)) return words.map((word) => ({ text: text.replace(re, () => word), glob: /[*?[]/.test(word) }));
+  }
+  return null;
+}
+
+function savedAfter(text, saved, opts, cwd) {
+  const g = gitInvocation(text);
+  if (!g || g.unparsed || g.gitDir) return saved;
+  if (g.sub !== "stash" && g.sub !== "add" && g.sub !== "commit") return saved;
+  const dir = gitBase(g, { cwd, home: opts.home });
+  const before = saved && saved.dir === dir ? saved : { dir, tracked: false, untracked: false, ignored: false, added: false };
+  const has = (re) => g.args.some((a) => re.test(a));
+  if (g.sub === "add") return has(/^(?:-[a-zA-Z]*n[a-zA-Z]*|--dry-run)$/) ? saved : { ...before, added: true, addedAll: before.addedAll || has(/^(?:-A|--all|\.)$/) };
+  if (g.sub === "commit") {
+    if (has(/^--dry-run$/)) return saved;
+    return before.addedAll || has(/^(?:-[a-zA-Z]*a[a-zA-Z]*|--all)$/) ? { ...before, tracked: true, untracked: before.untracked || Boolean(before.addedAll) } : saved;
+  }
+  const verb = g.args[0] && !g.args[0].startsWith("-") ? g.args[0] : "push";
+  if (verb === "pop" || verb === "apply" || verb === "branch") return null;
+  if (verb !== "push" && verb !== "save") return saved;
+  const rest = g.args.slice(g.args[0] === verb ? 1 : 0);
+  const partial = rest.some((a, i) => /^(?:-[a-zA-Z]*[pSk][a-zA-Z]*|--patch|--staged|--keep-index|--|--pathspec-from-file.*)$/.test(a) || (verb === "push" && !a.startsWith("-") && !/^(?:-[a-zA-Z]*m|--message)$/.test(rest[i - 1] || "")));
+  if (partial) return saved;
+  const all = has(/^(?:-[a-zA-Z]*a[a-zA-Z]*|--all)$/);
+  return { ...before, tracked: true, untracked: all || has(/^(?:-[a-zA-Z]*u[a-zA-Z]*|--include-untracked)$/), ignored: all, added: false, addedAll: false };
 }
 
 const WORKTREE_ROUTES = "Leave a session's own worktree with ExitWorktree, remove a background session's worktree with `claude rm <id>`, or run plain `git worktree remove <path>` without --force, which refuses a worktree that holds uncommitted work.";
@@ -596,13 +681,23 @@ function pathKey(p) {
 
 function segmentCwds(segments, cwd, home, vars = null) {
   const out = [];
+  const outer = [];
   let cur = isAbsPath(cwd) ? resolvePath("/", cwd) : "";
   for (let k = 0; k < segments.length; k++) {
     const { text } = segments[k];
+    const bare = text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, "").replace(/\$?\([^()]*\)/g, "");
+    for (let n = (/^\s*[({\s]*/.exec(bare)[0].match(/\(/g) || []).length; n > 0; n--) outer.push(cur);
+    let closes = (bare.match(/\)/g) || []).length;
     out.push(cur);
-    const { words, ok } = shellWords(text);
+    const { words, ok } = shellWords(closes ? text.replace(/[)\s]+$/, "") : text);
+    const leave = () => {
+      for (; closes > 0 && outer.length; closes--) cur = outer.pop();
+    };
     const bin = (words[0]?.value || "").replace(/^[({]+/, "");
-    if (bin !== "cd" && bin !== "pushd" && bin !== "popd") continue;
+    if (bin !== "cd" && bin !== "pushd" && bin !== "popd") {
+      leave();
+      continue;
+    }
     const arg = words.slice(1).find((w) => !w.value.startsWith("-") || w.value === "-")?.value;
     const known = arg !== undefined && vars && vars[k] ? resolveVar(arg, vars[k]) : arg;
     const tail = known && known.startsWith(MKTEMP_VALUE) ? known.slice(MKTEMP_VALUE.length) : null;
@@ -610,6 +705,7 @@ function segmentCwds(segments, cwd, home, vars = null) {
     const target = arg === undefined ? home || "" : /^~(?:\/|$)/.test(resolved) ? (home ? home + resolved.slice(1) : "") : resolved;
     if (!ok || bin === "popd" || !target || target === "-" || /[$`*?]/.test(target) || (!isAbsPath(target) && !cur)) cur = "";
     else cur = resolvePath(cur, target);
+    leave();
   }
   return out;
 }
@@ -650,6 +746,7 @@ function gitInvocation(sub) {
 function gitAsk(sub, opts) {
   const g = gitInvocation(sub);
   if (!g) return "";
+  if (opts.assist) return !g.unparsed && g.sub === "worktree" && g.args[0] === "remove" ? worktreeRemoveAssist(g, opts) : "";
   if (g.unparsed) {
     if (/\bgit\b/.test(sub) && /\bworktree\s+remove\b|\bbranch\s+(?:\S+\s+)*?-[a-zA-Z]*[dD]/.test(sub)) return "this `git worktree remove` or `git branch` delete could not be parsed (unbalanced quoting), so the guard cannot tell what it deletes. Approve only if you expected it.";
     return "";
@@ -674,6 +771,73 @@ const probeFailed = (what, why) => `${what}: the guard could not check what it w
 function listed(items, max = 5) {
   const shown = items.slice(0, max).map((x) => `\`${x}\``).join(", ");
   return items.length > max ? `${shown} and ${items.length - max} more` : shown;
+}
+
+const holdsOwnerData = (x) => x.endsWith("/") || /\.(?:sqlite3?|db|pem|key|p12|pfx)$/i.test(x) || /(^|\/)(?:credentials|secrets?)(\.[^/]*)?$/i.test(x) || /(^|\/)\.env(\.[^/]*)?$/.test(x) || /(^|\/)\.local\//.test(x);
+
+function worktreeAssist(what, entry, base, list, opts, forced) {
+  const mainRoot = list[0].path;
+  if (opts.named && opts.named(consentNames(entry, mainRoot))) return "";
+  if (opts.deadline && Date.now() > opts.deadline) return settle(`${what} reaches more worktrees than the guard can check in time. ${HOLD_NOTE}`, opts);
+  if (forced) {
+    const dirty = opts.git.dirtyFiles(entry.path, true);
+    if (dirty === null) return settle(`${what} removes a worktree the guard could not look at. ${HOLD_NOTE}`, opts);
+    if (dirty.length) return `${what} deletes uncommitted work in \`${entry.path}\` (${listed(dirty)}). Commit it on its branch or run \`git -C ${entry.path} stash -u\` first; another session may still be working there.`;
+  }
+  const r = worktreeEntryLoss(entry, base, mainRoot, list.slice(1).map((e) => e.path), { git: opts.git, regenerablePaths: opts.regenerablePaths, keep: holdsOwnerData });
+  if (r.failed || !r.lost.length) return "";
+  return settle(`${what} also deletes ${r.lost.join(" and ")} in \`${entry.path}\`. ${HOLD_NOTE}`, opts);
+}
+
+function worktreeRemoveAssist(g, opts) {
+  if (opts.nested || g.gitDir || !opts.git) return "";
+  const base = gitBase(g, opts);
+  const list = base && opts.git.worktrees(base);
+  if (!list) return "";
+  const linked = list.slice(1).filter((e) => !e.bare && e.prunable === null);
+  const rest = g.args.slice(1);
+  const forces = rest.reduce((n, a) => n + (a === "--force" ? 1 : /^-[a-zA-Z]+$/.test(a) ? a.split("f").length - 1 : 0), 0);
+  const forced = forces > 0;
+  for (const given of rest.filter((a) => !a.startsWith("-"))) {
+    const p = resolveVar(given, opts.vars);
+    if (p.startsWith("$")) continue;
+    const vague = reVaguePath.test(p);
+    const want = vague ? "" : pathKey(resolvePath(base, /^~(?:\/|$)/.test(p) && opts.home ? opts.home + p.slice(1) : p));
+    const tail = "/" + slashed(p).replace(/\/+$/, "");
+    const exact = linked.filter((e) => pathKey(e.path) === want);
+    const targets = vague ? vagueTargets(linked, p, base, opts.home) : exact.length ? exact : linked.filter((e) => slashed(e.path).endsWith(tail));
+    const what = `\`git worktree remove ${forced ? "--force " : ""}${given}\``;
+    for (const entry of targets) {
+      const r = forces > 1 && entry.locked !== null ? `${what} deletes the locked worktree \`${entry.path}\`, which another session is using.` : worktreeAssist(what, entry, base, list, opts, forced);
+      if (r) return vague && !isHold(r) ? settle(`${r} The path is built from a variable or pattern, so this is one of the worktrees it can name. ${HOLD_NOTE}`, opts) : r;
+    }
+  }
+  return "";
+}
+
+function rmWorktreeAssist(target, abs, opts) {
+  if (!opts.git || opts.nested) return "";
+  const vague = reVaguePath.test(abs);
+  const list = opts.git.worktrees(dirNamePosix(vague ? abs.slice(0, abs.search(reVaguePath)) + "x" : abs));
+  if (!list) return "";
+  const key = pathKey(abs);
+  const linked = list.slice(1).filter((e) => e.prunable === null);
+  const what = `recursive rm of \`${target.shown}\``;
+  const soft = (r) => (vague && abs.includes("$") && !isHold(r) ? settle(`${r} The path is built from a variable, so this is one of the worktrees it can name. ${HOLD_NOTE}`, opts) : r);
+  const hits = vague ? vagueTargets(linked, abs, "/", opts.home).filter((e) => globMatches(abs, e.path)) : linked.filter((e) => pathKey(e.path) === key || pathKey(e.path).startsWith(key + "/"));
+  for (const entry of hits) {
+    if (entry.locked !== null) return soft( `${what} deletes the locked worktree \`${entry.path}\`, which another session is using.`);
+    const r = worktreeAssist(what, entry, list[0].path, list, opts, true);
+    if (r) return soft(r);
+  }
+  return "";
+}
+
+function globMatches(pattern, path) {
+  if (pattern.includes("$")) return true;
+  const last = baseName(pattern);
+  if (/[[\]{}]/.test(last)) return true;
+  return new RegExp("^" + last.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i").test(baseName(slashed(path)));
 }
 
 function worktreeRemoveAsk(g, opts) {
@@ -773,7 +937,7 @@ function mainCopyCheck(worktree, mainRoot, linkedRoots) {
   };
 }
 
-function worktreeEntryLoss(entry, base, mainRoot, linkedRoots, { git, regenerablePaths }) {
+function worktreeEntryLoss(entry, base, mainRoot, linkedRoots, { git, regenerablePaths, keep = () => true }) {
   const inMain = mainCopyCheck(entry.path, mainRoot, linkedRoots);
   const lost = [];
   const ignored = git.ignoredPaths(entry.path);
@@ -801,7 +965,7 @@ function worktreeEntryLoss(entry, base, mainRoot, linkedRoots, { git, regenerabl
   for (const x of ignored) {
     if (regenerable(x)) continue;
     if (!x.endsWith("/")) {
-      if (!declared(x) && !inMain(x)) {
+      if (keep(x) && !declared(x) && !inMain(x)) {
         kept.push(x);
         folders.push(ruleFolder(x));
       }
@@ -809,7 +973,7 @@ function worktreeEntryLoss(entry, base, mainRoot, linkedRoots, { git, regenerabl
     }
     const inner = git.ignoredPaths(entry.path, x);
     if (!inner) return { failed: "`git ls-files --ignored` failed" };
-    const rest = inner.filter((y) => !regenerable(y) && !(declared(y) && !y.endsWith("/")) && !inMain(y));
+    const rest = inner.filter((y) => keep(y) && !regenerable(y) && !(declared(y) && !y.endsWith("/")) && !inMain(y));
     const left = [...new Set(rest.map((y) => {
       const segs = y.slice(x.length).split("/");
       return segs.length > 1 ? `${x}${segs[0]}/` : y;
@@ -940,9 +1104,15 @@ function rmWorktreeAsk(scan, opts) {
     if (!call.recursive || !call.ok) continue;
     for (const w of call.targets) {
       const target = rmTarget(w.raw, w.value, opts.vars);
-      if (target.climbs) continue;
+      if (target.climbs && !opts.assist) continue;
       const path = slashed(target.path);
       const abs = /^[/~$]/.test(path) || isAbsPath(path) || !isAbsPath(opts.cwd) ? "" : resolvePath(opts.cwd, path);
+      if (opts.assist && (reWorktreeRoot.test(path) || reWorktreeRoot.test(abs))) {
+        const full = abs || (path.startsWith("~") ? opts.home + path.slice(1) : path);
+        const r = isAbsPath(full) ? rmWorktreeAssist(target, full.replace(/\/+$/, ""), opts) : "";
+        if (r) return r;
+        continue;
+      }
       if (reWorktreeRoot.test(path) || reWorktreeRoot.test(abs)) return `recursive rm of \`${target.shown}\` deletes a git worktree under .claude/worktrees/ with any uncommitted work, ignored files and commits no branch holds, and leaves a stale worktree record behind. ${WORKTREE_ROUTES}`;
     }
   }
@@ -990,7 +1160,7 @@ const UNCERTAIN_DANGER = [
 
 export function isUncertainDanger(reason) {
   if (typeof reason !== "string" || reason === "") return false;
-  return reason.includes(HEREDOC_NOTE) || UNCERTAIN_DANGER.some((re) => re.test(reason));
+  return isHold(reason) || reason.includes(HEREDOC_NOTE) || UNCERTAIN_DANGER.some((re) => re.test(reason));
 }
 
 const HEREDOC_NOTE = " The match is in a heredoc body fed to an interpreter; if that text is data written into a file, write the file with a plain cat heredoc first.";
@@ -1238,8 +1408,10 @@ function loopDeleteReason(segments, vars, opts) {
   }
   hits.push(...listDeletes(segments, { splitSegments, shellWords, removesVar, readTargets }));
   for (const { toks, idx, what } of hits) {
-    const { roots } = findRoots(toks);
+    const { roots, next } = findRoots(toks);
+    if (opts.assist && onlyJunkNames(toks.slice(next))) continue;
     const hit = findRootsReason(roots, { ...opts, vars: vars[idx] });
+    if (hit && opts.assist) return hit.reason + ".";
     if (hit) return `${what} over \`find ${hit.root} ...\` deletes the files under it one at a time, the same loss as a recursive rm of it, and is denied (${hit.reason}).`;
   }
   return "";
@@ -1247,9 +1419,15 @@ function loopDeleteReason(segments, vars, opts) {
 
 function guardDepth(cmd, depth, opts, check = subcommandReason) {
   if (depth > 3) return "";
-  const stripped = stripCommentLines(stripTextHeredocs(cmd));
+  const plain = stripCommentLines(stripTextHeredocs(cmd));
+  const { text: stripped, bodies: scriptBodies } = opts.assist ? withoutScriptBodies(stripTrailingComments(plain)) : { text: plain, bodies: "" };
+  const tree = scriptBodies && check === subcommandReason ? rmtreeReason(scriptBodies, opts) : "";
+  if (tree) return tree;
   const bodies = depth === 0 ? heredocBodyLines(stripped) : [];
   const inBody = (text) => bodies.some((l) => l.includes(text.trim()));
+  const runBody = opts.assist && depth === 0 ? heredocBodyLines(stripped, (head) => runsText(heredocHead(head))) : [];
+  const remoteBody = opts.assist && depth === 0 ? heredocBodyLines(stripped, (head) => isRemoteCommand(heredocHead(head))) : [];
+  const maybeData = (text) => inBody(text) && !(text.trim() && runBody.some((l) => l.includes(text.trim())));
   const scans = [];
   const segments = splitSegments(stripped);
   const vars = assignedVars(segments, opts.home);
@@ -1258,9 +1436,13 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
   const dataVars = new Map();
   const literals = new Map();
   const allexport = /\bset\s+(?:-[a-zA-Z]*a\b|-o\s+allexport)/.test(stripped);
-  const nestedOpts = { ...opts, nested: true };
+  const loops = opts.assist ? loopWords(segments) : new Map();
+  const farCwds = opts.assist ? segmentCwds(segments, "", opts.home, vars) : cwds;
   for (let k = 0; k < segments.length; k++) {
     const original = segments[k].text;
+    if (opts.assist) opts = { ...opts, saved: savedAfter(original, opts.saved, opts, cwds[k]) };
+    const elsewhere = opts.assist && (opts.nested || isRemoteCommand(original) || (original.trim() !== "" && remoteBody.some((l) => l.includes(original.trim()))));
+    const nestedOpts = opts.assist ? { ...opts, nested: elsewhere, cwd: elsewhere ? farCwds[k] : cwds[k] } : { ...opts, nested: true };
     for (const body of commandSubstitutions(original)) {
       const rs = guardDepth(body, depth + 1, nestedOpts, check);
       if (rs) return rs + SUBSTITUTION_NOTE;
@@ -1270,6 +1452,7 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
       for (const { name, value } of assigned) {
         literals.set(name, value);
         const text = expandDataVars(value, dataVars);
+        if (text === null && opts.assist) continue;
         if (text === null) return `the variable assignment \`${name}=...\` builds destructive text from another variable in a form the guard cannot follow.`;
         const clean = text.replace(/["'\\`]/g, " ");
         if (guardDepth(clean, Math.min(depth + 1, 3), nestedOpts, subcommandReason)) dataVars.set(name, clean);
@@ -1279,8 +1462,10 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
     let sub = expandCommandVar(original, literals);
     if (dataVars.size) {
       const unfollowed = unfollowableUse(original, dataVars);
+      if (unfollowed && opts.assist) continue;
       if (unfollowed) return `the variable \`${unfollowed}\` holds destructive text and this command passes it on in a form the guard cannot follow (export, read, unset or an expansion with a modifier).`;
       sub = expandDataVars(sub, dataVars);
+      if (sub === null && opts.assist) continue;
       if (sub === null) return "a variable that holds destructive text is expanded with a modifier the guard cannot follow.";
     }
     if (isTextOnly(sub)) {
@@ -1288,6 +1473,7 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
       const blocker = piped.find((t) => !isDataReader(t));
       if (!isFeeder(sub) || blocker === undefined) continue;
       const receiver = baseName(commandTokens(blocker)[0] || blocker.trim());
+      if (opts.assist && !runsText(blocker)) continue;
       const note = ` The text is piped into \`${receiver}\`, which is not a known data reader and may run it.`;
       scans.push(sub);
       const rf = check(sub, denyOpts(k), sub);
@@ -1301,8 +1487,11 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
     const [bin] = firstBin(sub);
     const scan = QUOTED_ARG_BINS.has(bin) ? stripQuotedArgs(sub) : sub;
     scans.push(scan);
-    const r = check(scan, denyOpts(k), sub);
-    if (r) return inBody(original) ? r + HEREDOC_NOTE : r;
+    const here = elsewhere ? { ...denyOpts(k), nested: true, cwd: farCwds[k] } : denyOpts(k);
+    const variants = loops.size ? loopVariants(sub, loops) : null;
+    const r = variants ? loopReason(variants, bin, here, check) : check(scan, here, sub);
+    if (r && !maybeData(original)) return r;
+    if (r && !opts.provenOnly) return r + HEREDOC_NOTE;
     if (isWrapper(sub)) {
       for (const inner of quotedStrings(sub)) {
         const ri = guardDepth(inner, depth + 1, nestedOpts, check);
@@ -1318,29 +1507,85 @@ function guardDepth(cmd, depth, opts, check = subcommandReason) {
   return sql && bodies.some((l) => reDeleteOnce.test(l)) ? sql + HEREDOC_NOTE : sql;
 }
 
-function heredocBodyLines(cmd) {
+const reScriptHost = /^(?:python(?:\d(?:\.\d+)?)?|node|bun|deno|ruby|perl|osascript|awk|php)$/;
+
+const heredocHead = (head) => head.slice(0, head.search(reHeredoc)).split(/&&|\|\||[;|&(]/).pop();
+const heredocReceiver = (head) => baseName(commandTokens(heredocHead(head))[0] || "");
+
+function loopReason(variants, bin, opts, check) {
+  let held = "";
+  for (const { text, glob } of variants) {
+    const r = check(QUOTED_ARG_BINS.has(bin) ? stripQuotedArgs(text) : text, opts, text);
+    if (!r) continue;
+    if (!glob && !isHold(r)) return r;
+    held = held || settle(isHold(r) ? r : `${r} The loop may skip this one. ${HOLD_NOTE}`, opts);
+  }
+  return held;
+}
+
+function withoutScriptBodies(cmd) {
+  const drop = [];
+  const kept = [];
+  const lines = cmd.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    kept.push(lines[i]);
+    const m = [...lines[i].matchAll(reHeredoc)][0];
+    if (!m || !reScriptHost.test(heredocReceiver(lines[i]))) continue;
+    for (i++; i < lines.length && (m[1] === "-" ? lines[i].replace(/^\t+/, "") : lines[i]) !== m[3]; i++) drop.push(lines[i]);
+    if (i < lines.length) kept.push(lines[i]);
+  }
+  return { text: kept.join("\n"), bodies: drop.join("\n") };
+}
+
+function heredocBodyLines(cmd, wanted = () => true) {
   const lines = cmd.split("\n");
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const m = [...lines[i].matchAll(reHeredoc)][0];
     if (!m) continue;
+    const head = lines[i];
     for (let j = i + 1; j < lines.length; j++) {
       if ((m[1] === "-" ? lines[j].replace(/^\t+/, "") : lines[j]) === m[3]) {
         i = j;
         break;
       }
-      out.push(lines[j]);
+      if (wanted(head)) out.push(lines[j]);
     }
   }
   return out;
 }
 
+function discardAssist(raw, opts) {
+  const g = gitInvocation(raw);
+  const known = g && !g.unparsed && !g.gitDir && ["reset", "checkout", "restore", "clean"].includes(g.sub);
+  const base = known && !opts.nested ? gitBase(g, opts) : "";
+  const saved = base && opts.saved && opts.saved.dir === base ? opts.saved : null;
+  if (saved && g.sub !== "clean" && saved.tracked) return "";
+  if (saved && g.sub === "clean" && saved.untracked && (saved.ignored || !g.args.some((a) => /^-[a-z]*x/i.test(a)))) return "";
+  const r = judgeDiscard(known ? [g.sub, ...g.args] : ["reset --hard / clean"], base, opts.git, Boolean(saved && saved.added));
+  if (typeof r === "string") return settle(r, opts);
+  const lost = r.files.filter((f) => !f.replace(/\/+$/, "").split("/").some((seg) => REGENERABLE_DIRS.has(seg)));
+  return lost.length ? r.text(lost) : "";
+}
+
+function volumesAssist(s, opts) {
+  if (/\bdocker\s+system\s+prune\b/.test(s)) return /\s--volumes\b/.test(s) ? "`docker system prune --volumes` is denied (it deletes the volumes of every stopped project on this Docker daemon)." : "";
+  if (/\bdocker\s+volume\s+prune\b/.test(s) && /\s(?:-[a-z]*a[a-z]*|--all|--filter)\b/.test(s)) return "`docker volume prune --all` is denied (it deletes the volumes of every stopped project on this Docker daemon).";
+  if (opts.nested) return "deleting Docker volumes on another host is denied (a database there has no undo).";
+  return settle(`this deletes Docker volumes, and a database in one has no undo. ${HOLD_NOTE}`, opts);
+}
+
+const reSqliteTmp = /\bsqlite3\s+(?:-\S+\s+)*["']?((?:\/private)?\/tmp\/|:memory:|\/(?:private\/)?var\/folders\/|\$TMPDIR|\$CLAUDE_JOB_DIR)/;
+
 function subcommandReason(s, opts, raw = s) {
   if (opts.awsS3 && (reAwsS3Delete.test(s) || reAwsS3ApiDel.test(s))) return "`aws s3 rm/rb` and `aws s3api delete-*` are denied (they delete buckets or objects).";
+  if (opts.assist && reSqliteTmp.test(raw)) return "";
   if (reSQLDrop.test(s) || reSQLTruncateTable.test(s) || reSQLTruncateLead.test(s) || reSQLTruncateEnd.test(s)) return "DROP DATABASE/SCHEMA/TABLE and TRUNCATE are denied.";
   if (reTerraformDestroy.test(s)) return "`terraform destroy` is denied.";
   if (reKubectlDelete.test(s)) return "`kubectl delete` of a namespace, pv/pvc, statefulset, or --all is denied.";
+  if (opts.assist && (reDockerPrune.test(s) || reComposeDownV.test(s) || dockerRmReason(s))) return volumesAssist(s, opts);
   if (reDockerPrune.test(s) || reComposeDownV.test(s)) return "`docker system prune`, `docker volume rm/prune` and `docker compose down -v` are denied (they delete volumes).";
+  if (opts.assist && (reGitResetHard.test(s) || gitDiscardsAll(s) || gitDiscardsAll(raw, reGitDiscardLead) || reGitClean.test(s))) return discardAssist(raw, opts);
   if (reGitResetHard.test(s) || gitDiscardsAll(s) || gitDiscardsAll(raw, reGitDiscardLead) || reGitClean.test(s)) return "`git reset --hard`, `git checkout -- .`, `git restore .` and `git clean -f` discard uncommitted work; denied.";
   if (reGitStashClear.test(s)) return "`git stash clear` drops every stash entry; denied.";
   if (reDropdb.test(s) || reMysqladminDrop.test(s)) return "`dropdb` and `mysqladmin drop` are denied (they delete a database).";
@@ -1356,6 +1601,7 @@ const reRmtree = /\brmtree\s*\(\s*(?:[rRbBuU]{0,2}(['"])([^'"\n]*)\1|([^,)\s]+))
 
 function rmtreeReason(cmd, opts) {
   for (const m of cmd.matchAll(reRmtree)) {
+    if (m[2] === undefined && opts.assist) continue;
     if (m[2] === undefined) return `\`rmtree(${m[3]})\` deletes a directory tree, and the guard could not check what it would delete; pass a literal path.`;
     if (m[2] === "") continue;
     const r = rmTargetReason(m[2], opts, m[2]);
@@ -1415,11 +1661,21 @@ function findRoots(toks) {
   return { roots, next: i };
 }
 
-function findRootsReason(roots, opts) {
+const reFindFilter = /^-(?:i?name|i?path|i?wholename|i?regex|i?lname|newer\w*|[acmB]?(?:time|min)|size|empty|user|group|uid|gid|perm|inum|links|nouser|nogroup)$/;
+const reJunkName = /^(?:\.DS_Store|Thumbs\.db|\*\.(?:pyc|pyo|log|tmp|swp|o|tsbuildinfo))$/;
+
+function onlyJunkNames(toks) {
+  const names = toks.flatMap((t, i) => (/^-i?name$/.test(t) ? [(toks[i + 1] || "").replace(/["'\\]/g, "")] : []));
+  if (!names.length || toks.some((t) => t === "!" || t === "\\!" || t === "-not")) return false;
+  if (toks.filter((t) => t === "-o" || t === "-or").length >= names.length) return false;
+  return names.every((n) => REGENERABLE_DIRS.has(n) || reJunkName.test(n));
+}
+
+function findRootsReason(roots, opts, whole = false) {
   for (const root of roots) {
     const norm = normalizeTarget(root);
-    if (!norm.climbs && norm.path === "." && !opts.cwdMoved) continue;
-    const r = rmTargetReason(root, opts);
+    if (!norm.climbs && norm.path === "." && !opts.cwdMoved && !whole) continue;
+    const r = rmTargetReason(root, { ...opts, partial: !whole });
     if (r) return { root, reason: r.replace(/\.$/, "") };
   }
   return null;
@@ -1438,7 +1694,9 @@ function findReason(cmd, opts) {
       }
     }
     if (!destructive) continue;
-    const hit = findRootsReason(roots, opts);
+    if (opts.assist && onlyJunkNames(toks.slice(next))) continue;
+    const hit = findRootsReason(roots, opts, opts.assist && !toks.slice(next).some((t) => reFindFilter.test(t)));
+    if (hit && opts.assist) return hit.reason + ".";
     if (hit) return `\`find ${hit.root} ... ${destructive}\` is denied (${hit.reason}).`;
   }
   return "";
@@ -1520,7 +1778,9 @@ function rmReason(cmd, opts) {
   const inContainer = reContainerRun.test(cmd);
   for (const call of rmCalls(cmd)) {
     if (!call.recursive || (call.quoted && inContainer)) continue;
+    if (leadingBin(cmd.slice(0, call.index)) === "xargs" && opts.assist) continue;
     if (leadingBin(cmd.slice(0, call.index)) === "xargs") return "recursive rm through `xargs` is denied: the targets come from stdin and cannot be resolved; write the literal paths.";
+    if (!call.ok && opts.assist) continue;
     if (!call.ok) return `recursive rm of \`${call.args.trim()}\` is denied: the guard cannot parse its quoting, so it cannot tell which paths are removed; write each path plainly quoted.`;
     for (const w of call.targets) {
       const r = rmTargetReason(w.raw, opts, w.value);
@@ -1539,7 +1799,40 @@ function rmTarget(raw, value, vars) {
   return { shown, lexical: resolved, ...normalizeTarget(resolved) };
 }
 
+function rmTargetAssist(raw, opts, value) {
+  const { home, configDir, isCacheDir, isRepoRoot, root = "", cwd = "", vars, declaredOutput, nested = false } = opts;
+  const target = rmTarget(raw, value, vars);
+  let t = target.lexical.replace(/^\$(?:HOME(?=\/|$)|\{HOME(?::?\?[^}]*)?\})/, "~").replace(/^\$(?:PWD(?=\/|$)|\{PWD\})/, ".");
+  if (t === "") return "";
+  if (t.startsWith("$") || t.includes("`") || t.includes("$(")) return "";
+  if (/^~(?:\/|$)/.test(t)) t = home ? home + t.slice(1) : t;
+  if (t.startsWith("~")) return "";
+  const relative = !t.startsWith("/");
+  if (relative && !cwd.startsWith("/")) {
+    const norm = normalizeTarget(t);
+    if (/^(?:\.git|\.local|\.claude|\.env(?:\..*)?)$/.test(baseName(norm.path))) return settle(`recursive rm of \`${raw}\` removes history, notes or credentials in a folder the guard does not know. ${HOLD_NOTE}`, opts);
+    if (!norm.climbs && norm.path !== "." && norm.path !== "*") return "";
+    return settle(`recursive rm of \`${raw}\` empties or climbs out of a folder the guard does not know. ${HOLD_NOTE}`, opts);
+  }
+  const abs = relative ? joinPosix(cwd, t) : normalizeTarget(t).path;
+  if (abs.startsWith(MKTEMP_CWD) || isTmpPath(abs, home, configDir)) return "";
+  if (/\/\.claude\/worktrees(\/[^/]+)?$/.test(abs) && !nested) return "";
+  const plain = abs.replace(/\/\*+$/, "");
+  const holdsHomeOrRoot = [home, root.replace(/\/+$/, "")].some((p) => p && (p === plain || p.startsWith(plain.replace(/\/+$/, "") + "/")));
+  if (!nested && !holdsHomeOrRoot) {
+    if (isHomeCache(plain, home) || abs.includes("/.claude/worktrees/")) return "";
+    if (REGENERABLE_DIRS.has(baseName(plain)) && !regenerableExclusion(plain, { home, isRepoRoot })) return "";
+    if (!/[*?[]/.test(plain)) {
+      if (isCacheDir && isCacheDir(plain)) return "";
+      if (scratchAncestor(plain, { home, root, isCacheDir, isRepoRoot })) return "";
+      if (declaredOutput && declaredOutput(plain)) return "";
+    }
+  }
+  return settle(judgeDelete(target.shown, abs, { home, root, remote: nested, partial: opts.partial, slash: t.endsWith("/") }), opts);
+}
+
 function rmTargetReason(raw, opts, value = raw.replace(/^["']+|["']+$/g, "")) {
+  if (opts.assist) return rmTargetAssist(raw, opts, value);
   const { home, configDir, isCacheDir, isRepoRoot, root = "", cwd = "", vars, declaredOutput } = opts;
   if (value === "") return "";
   if (opts.cwdMoved && !/^[/~$]/.test(value)) {

@@ -64,6 +64,11 @@ export function fixOf(reason) {
 }
 
 const KINDS = [
+  ["worktree-dirty", /deletes uncommitted work in `|deletes the locked worktree/, "removing a worktree with uncommitted work or a lock", "commit or stash there, then run it again"],
+  ["worktree-held", /also deletes .* in `|removes a worktree the guard|more worktrees than the guard/, "removing a worktree with data no commit keeps", "run the same command again when that data may go"],
+  ["discard-dirty", /discards uncommitted changes in|deletes files no commit holds|may discard uncommitted work/, "discarding uncommitted git work", "commit or stash first, then run it again"],
+  ["delete-held", /recursive (?:delete|rm) of `.*The guard cannot tell whether/, "deleting old data outside the repository or in .local", "run the same command again when it may go"],
+  ["delete-denied", /recursive delete of `/, "deleting a home folder, a repository, .env or .local", "run it yourself as a ! command, or an exact allow_commands entry in /config"],
   ["rm-reparsed", /reads that text again as a command/, "rm text in a string Claude Code parses again", "put the payload in a file with the Write tool and pass the path"],
   ["worktree-ignored", /`git worktree remove [^`]*` deletes|worktrees it can name/, "git worktree remove would lose ignored files", "declare the build-output folders the reason names in regenerable_paths, or name the worktree in your prompt"],
   ["worktree-force", /worktree remove (--force|-f)|recursive rm of `[^`]*\.claude\/worktrees/, "forced or rm-based worktree removal", "use plain git worktree remove without --force"],
@@ -71,7 +76,7 @@ const KINDS = [
   ["kill-name", /stops processes by name or pattern|through `xargs` stops|`kill-port`|`fuser -k`|killing by port/, "kill by name, pattern or port", "kill <PID> of a process you recorded; or an exact allow_commands entry in /config"],
   ["app-quit", /AppleScript quits/, "quitting an app", "close only your own documents; quitting is left to you"],
   ["tmux", /tmux/, "tmux session this session did not create", "left to you"],
-  ["volumes", /delete volumes|deletes the container's volumes/, "deleting docker volumes", "run it yourself as a ! command, or an exact allow_commands entry in /config"],
+  ["volumes", /delete volumes|deletes (?:the container's|Docker|the) volumes|deleting Docker volumes/, "deleting docker volumes", "run it yourself as a ! command, or an exact allow_commands entry in /config"],
   ["discard", /discard uncommitted work|`git stash clear`/, "discarding uncommitted git work", "run it yourself as a ! command, or an exact allow_commands entry in /config"],
   ["database", /DROP|TRUNCATE|database|FLUSHALL|dropDatabase/, "deleting a database or table", "run it yourself as a ! command, or an exact allow_commands entry in /config"],
   ["rm-kept", /holds data no commit keeps/, "recursive rm of .local, .env or local settings", "declare build output there in regenerable_paths; anything else is left to you"],

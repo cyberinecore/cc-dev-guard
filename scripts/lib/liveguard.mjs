@@ -1,3 +1,4 @@
+import { keptLiveFinding } from "./assist.mjs";
 import { commandSubstitutions, feederRunsText, feederTexts, isTextOnly, splitSegments, stripCommentLines, stripTextHeredocs } from "./dangerguard.mjs";
 
 const lower = (s) => s.toLowerCase();
@@ -187,9 +188,10 @@ function withoutRedirects(args) {
 const ask = (key, reason, extra = {}) => ({ level: "ask", key, reason, ...extra });
 const deny = (key, reason) => ({ level: "deny", key, reason });
 
-export function liveCheck(command, { desktop = false, owned = new Set(), sessionExists = () => false } = {}) {
+export function liveCheck(command, { desktop = false, owned = new Set(), sessionExists = () => false, assist = false } = {}) {
   const ctx = { desktop, owned: new Set(owned), sessionExists, created: [], launches: [], findings: [] };
   if (typeof command === "string" && command !== "") scan(command, ctx, 0);
+  if (assist) ctx.findings = ctx.findings.filter(keptLiveFinding);
   const finding = ctx.findings.find((f) => f.level === "deny") || ctx.findings[0] || null;
   return { finding, created: ctx.created, launches: ctx.launches };
 }

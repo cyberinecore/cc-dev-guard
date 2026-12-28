@@ -4,6 +4,15 @@ All notable changes to Cyberine DevGuard. Versions follow `version` in `.claude-
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-29
+
+- Change: under the default profile `assist`, a Bash command is stopped only when the guard can see what would be lost. Cleanup inside the session's repository, files made within the last day, clean worktrees, unprotected branches, unresolved variables and `docker system prune` without `--volumes` now pass (D104).
+- Change: `git reset --hard`, `git restore .`, `git clean -f` and a forced worktree removal are denied only when git shows uncommitted work, and pass once it is committed or stashed.
+- Change: old files outside the repository or in `.local/`, and Docker volumes named in a command, are held once: the same command passes when run again, without asking you.
+- Change: kills by a specific name or port, app quits, `brew services` and `systemctl` pass under `assist`; `git worktree add` may go anywhere.
+- Fix: `kubectl delete namespaces`, `pvs` and `pvcs` are read like their singular forms.
+- To keep the earlier behaviour, set `profile` to `strict` in `/config`.
+
 ## [0.26.3] - 2026-12-28
 
 - Change: when a session runs an older copy than the installed one, a stop message says so and names `/reload-plugins`, so a fixed false stop is not reported again (D103).
